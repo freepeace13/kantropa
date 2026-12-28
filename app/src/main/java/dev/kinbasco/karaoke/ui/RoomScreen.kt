@@ -1,16 +1,21 @@
 package dev.kinbasco.karaoke.ui
 
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.view.accessibility.AccessibilityManager
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,21 +26,36 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.ui.PlayerView
 import dev.kinbasco.karaoke.R
@@ -43,6 +63,7 @@ import dev.kinbasco.karaoke.domain.ItemState
 import dev.kinbasco.karaoke.domain.QueueItem
 import dev.kinbasco.karaoke.net.NetUtil
 import dev.kinbasco.karaoke.playback.HostClock
+import dev.kinbasco.karaoke.room.HandoverUi
 import dev.kinbasco.karaoke.room.Room
 import dev.kinbasco.karaoke.room.RoomUiState
 import dev.kinbasco.karaoke.service.RoomRuntime
@@ -53,6 +74,9 @@ import kotlin.math.roundToInt
 
 /** "Next: …" shows for the last 20 s of a song (same on the Guest page, CUE_MS). */
 private const val CUE_MS = 20_000L
+
+/** How long the full screen button stays up over a playing song. */
+private const val BUTTON_MS = 3_000L
 
 /** What's open over the area under the video. Only one at a time. */
 enum class PanelKind { NONE, SEARCH, INVITE, GUESTS, SETTINGS, SINGER }
@@ -81,7 +105,10 @@ fun RoomScreen(room: Room, onEnd: () -> Unit) {
     var panel by rememberSaveable { mutableStateOf(if (s.members.isEmpty() && s.queue.isEmpty()) PanelKind.INVITE else PanelKind.NONE) }
     var singerFor by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmEnd by rememberSaveable { mutableStateOf(false) }
+    var full by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
+    // Held here so the queue keeps its place while full screen takes it out of the composition.
+    val queueScroll = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
     fun notify(text: String, action: String, onAction: () -> Unit) {
@@ -100,18 +127,26 @@ fun RoomScreen(room: Room, onEnd: () -> Unit) {
     val lower: @Composable (Modifier) -> Unit = { modifier ->
         Box(modifier) {
             RoomContent(
-                room, s,
+                room, s, queueScroll,
                 onSettings = { panel = PanelKind.SETTINGS },
                 onAdd = { panel = PanelKind.SEARCH },
                 onSinger = { singerFor = it; panel = PanelKind.SINGER },
                 onRemove = { item -> if (room.hostRemove(item.id)) notify("Removed ${item.title}", "Undo") { room.hostRestore(item.id) } },
             )
             val close = { panel = PanelKind.NONE }
+            // Gone once it has no button left: committed, with no other song to sing first.
+            val card = s.handover?.takeIf { !it.committed || s.upcoming().isNotEmpty() }
             when (panel) {
-                PanelKind.NONE -> s.handover?.let { HandoverCard(room, s, held = it.startsAtMs == null, Modifier.align(Alignment.BottomCenter)) }
+                PanelKind.NONE -> if (card != null) HandoverCard(room, s, card, Modifier.align(Alignment.BottomCenter))
                 PanelKind.SEARCH -> Panel("Add a song", close, fill = true) {
                     SearchContent(s, onSearch = room::hostSearch) { r ->
-                        room.hostAdd(r)?.let { id -> notify("Added ${r.title}", "Set singer") { singerFor = id; panel = PanelKind.SINGER } }
+                        room.hostAdd(r)?.let { id ->
+                            notify("Added ${r.title}", "Set singer") {
+                                full = false // the message can still be up in full screen, where sheets don't show
+                                singerFor = id
+                                panel = PanelKind.SINGER
+                            }
+                        }
                     }
                 }
                 PanelKind.INVITE -> Panel("Invite guests", close) { InviteContent(endpoints) }
@@ -123,26 +158,26 @@ fun RoomScreen(room: Room, onEnd: () -> Unit) {
                     else Panel("Who's singing?", close) { SingerContent(item, s) { room.hostSetSinger(item.id, it); close() } }
                 }
             }
-            val lift = if (panel == PanelKind.NONE && s.handover == null) 84.dp else 8.dp // clear of "Add a song"
-            SnackbarHost(snackbar, Modifier.align(if (s.handover != null && panel == PanelKind.NONE) Alignment.TopCenter else Alignment.BottomCenter).padding(bottom = lift))
+            val lift = if (panel == PanelKind.NONE && card == null) 84.dp else 8.dp // clear of "Add a song"
+            SnackbarHost(snackbar, Modifier.align(if (card != null && panel == PanelKind.NONE) Alignment.TopCenter else Alignment.BottomCenter).padding(bottom = lift))
         }
     }
 
-    if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) {
-        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-            topBar()
-            Row(Modifier.weight(1f)) {
-                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) { Stage(room, s) }
-                lower(Modifier.weight(1f).fillMaxHeight())
-            }
-        }
-    } else {
-        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-            topBar()
-            Stage(room, s)
-            lower(Modifier.weight(1f).fillMaxWidth())
-        }
+    if (full) {
+        FullScreenWindow()
+        BackHandler { full = false }
     }
+    RoomLayout(
+        full = full,
+        landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE,
+        topBar = topBar,
+        stage = {
+            Stage(room, s, full, onFull = { on -> if (on) panel = PanelKind.NONE; full = on }) {
+                if (full) SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = 8.dp))
+            }
+        },
+        lower = { lower(Modifier.fillMaxSize()) },
+    )
 
     if (confirmEnd) {
         AlertDialog(
@@ -157,6 +192,53 @@ fun RoomScreen(room: Room, onEnd: () -> Unit) {
             },
             dismissButton = { TextButton(onClick = { confirmEnd = false }) { Text("Keep singing") } },
         )
+    }
+}
+
+/**
+ * Top bar, video, and everything else: stacked in portrait, video beside the rest in landscape, only the video in
+ * full screen. The video keeps its place in the composition in all three, so its surface survives the change and
+ * the song plays on. Moving it between a Row and a Column would create a new surface.
+ */
+@Composable
+private fun RoomLayout(
+    full: Boolean, landscape: Boolean, topBar: @Composable () -> Unit, stage: @Composable () -> Unit, lower: @Composable () -> Unit,
+) {
+    Layout(
+        contents = listOf({ if (!full) topBar() }, stage, { if (!full) lower() }),
+        modifier = Modifier.fillMaxSize().then(if (full) Modifier.background(Color.Black) else Modifier.safeDrawingPadding()),
+    ) { (topBars, stages, lowers), constraints ->
+        val w = constraints.maxWidth
+        val h = constraints.maxHeight
+        val top = topBars.map { it.measure(Constraints(minWidth = w, maxWidth = w, maxHeight = h)) }
+        val y = top.maxOfOrNull { it.height } ?: 0
+        val rest = (h - y).coerceAtLeast(0)
+        val stageW = if (landscape && !full) w / 2 else w
+        val stageH = if (full) h else (stageW * 9 / 16).coerceAtMost(rest)
+        val video = stages.map { it.measure(Constraints.fixed(stageW, stageH)) }
+        val lowerSize = if (landscape) Constraints.fixed(w - stageW, rest) else Constraints.fixed(w, rest - stageH)
+        val under = lowers.map { it.measure(lowerSize) }
+        layout(w, h) {
+            top.forEach { it.placeRelative(0, 0) }
+            video.forEach { it.placeRelative(0, y) }
+            under.forEach { if (landscape) it.placeRelative(stageW, y) else it.placeRelative(0, y + stageH) }
+        }
+    }
+}
+
+/** While shown: landscape, with the status and navigation bars hidden (a swipe from the edge shows them briefly). */
+@Composable
+private fun FullScreenWindow() {
+    val activity = LocalActivity.current ?: return
+    DisposableEffect(activity) {
+        val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+        bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        bars.hide(WindowInsetsCompat.Type.systemBars())
+        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        onDispose {
+            bars.show(WindowInsetsCompat.Type.systemBars())
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
     }
 }
 
@@ -203,21 +285,54 @@ private fun secondsUntil(startsAtMs: Double?): Int? {
 private fun RoomUiState.current(): QueueItem? = queue.firstOrNull { it.id == currentId }
 private fun RoomUiState.upcoming(): List<QueueItem> = queue.filter { it.id != currentId && !it.state.finished }
 
+/** Whether a screen reader such as TalkBack is exploring by touch. */
 @Composable
-private fun Stage(room: Room, s: RoomUiState) {
+private fun touchExploration(): Boolean {
+    val context = LocalContext.current
+    val manager = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
+    var on by remember { mutableStateOf(manager.isTouchExplorationEnabled) }
+    DisposableEffect(manager) {
+        val listener = AccessibilityManager.TouchExplorationStateChangeListener { on = it }
+        manager.addTouchExplorationStateChangeListener(listener)
+        on = manager.isTouchExplorationEnabled
+        onDispose { manager.removeTouchExplorationStateChangeListener(listener) }
+    }
+    return on
+}
+
+@Composable
+private fun Stage(room: Room, s: RoomUiState, full: Boolean, onFull: (Boolean) -> Unit, overlay: @Composable BoxScope.() -> Unit) {
     val cur = s.current()
     val next = s.upcoming().firstOrNull()
     val left = s.durationMs - s.positionMs
-    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black)) {
+    // The button would cover lyrics, so while a song plays it shows only for a moment: at first, and after a tap.
+    val playing = s.status == "PLAYING" && s.handover == null && cur != null
+    var taps by remember { mutableIntStateOf(0) }
+    var justShown by remember { mutableStateOf(true) }
+    // With a screen reader it stays up, and Android's "Time to take action" setting can lengthen the moment.
+    val exploring = touchExploration()
+    val accessibility = LocalAccessibilityManager.current
+    var focused by remember { mutableStateOf(false) } // by keyboard or D-pad: don't take it from under them
+    LaunchedEffect(playing, full, taps, exploring, focused) {
+        justShown = true
+        if (playing && !exploring && !focused) {
+            delay(accessibility?.calculateRecommendedTimeoutMillis(BUTTON_MS, containsIcons = true, containsControls = true) ?: BUTTON_MS)
+            justShown = false
+        }
+    }
+    // In full screen only the black background runs under the camera cutout: the video, text and buttons stay clear.
+    val clear = if (full) Modifier.safeDrawingPadding() else Modifier
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
             factory = { ctx -> PlayerView(ctx).apply { useController = false; player = room.player.exo } },
             onRelease = { it.player = null },
-            modifier = Modifier.fillMaxSize(),
+            // Outside full screen the cutout is already padded for, so this adds nothing.
+            modifier = Modifier.displayCutoutPadding().fillMaxSize(),
         )
         val h = s.handover
         if (h != null && cur != null) {
             val secs = secondsUntil(h.startsAtMs)
-            Cover {
+            Cover(clear) {
                 Text("Pass the mic to ${cur.singer}", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(cur.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(
@@ -228,16 +343,22 @@ private fun Stage(room: Room, s: RoomUiState) {
                         else -> "Preparing ${cur.progress}%"
                     },
                 )
+                // The card with these buttons is under the video, so full screen needs its own.
+                // Once the countdown is committed there's nothing left to press.
+                if (full && !h.committed) Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = room::startNow) { Text("Start now") }
+                    FilledTonalButton(onClick = { if (secs == null) room.resumeHandover() else room.holdHandover() }) { Text(if (secs == null) "Resume" else "Wait") }
+                }
             }
         } else if (cur == null) {
-            Cover {
+            Cover(clear) {
                 Text(fil("Walang gustong kumanta? Himala."), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                 Text("Add a song to get going.")
             }
         } else if (next != null && s.durationMs > 0 && left in 1..CUE_MS) {
             Surface(
                 color = Color(0xE80B0C12), contentColor = Color.White, shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.align(Alignment.TopStart).padding(12.dp).widthIn(max = 300.dp),
+                modifier = Modifier.align(Alignment.TopStart).then(clear).padding(12.dp).widthIn(max = 300.dp),
             ) {
                 Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
                     Text("Next: ${next.title}", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -245,30 +366,50 @@ private fun Stage(room: Room, s: RoomUiState) {
                 }
             }
         }
+        // Only there while the button is hidden, so it's never a second, unnamed thing to focus beside it.
+        // Drawn over the "Next" cue, so a tap there counts too.
+        if (playing && !justShown) {
+            Box(Modifier.fillMaxSize().semantics { contentDescription = "Video" }.clickable(interactionSource = null, indication = null, onClickLabel = "Show the full screen button") { justShown = true; taps++ })
+        }
+        // Enter on "Video" removes that target, so hand its focus to the button. Does nothing after a touch.
+        val buttonFocus = remember { FocusRequester() }
+        LaunchedEffect(taps) { if (taps > 0) buttonFocus.requestFocus() }
+        if (!playing || justShown) Box(Modifier.align(if (full) Alignment.TopEnd else Alignment.BottomEnd).then(clear).padding(if (full) 12.dp else 4.dp).onFocusChanged { focused = it.hasFocus }) {
+            CompositionLocalProvider(LocalContentColor provides Color.White) {
+                TipIconButton(
+                    if (full) AppIcons.Close else AppIcons.Full, if (full) "Exit full screen" else "Full screen", { onFull(!full) },
+                    Modifier.focusRequester(buttonFocus).background(Color(0x990B0C12), CircleShape),
+                )
+            }
+        }
+        overlay()
     }
 }
 
 @Composable
-private fun Cover(content: @Composable () -> Unit) {
+private fun Cover(clear: Modifier, content: @Composable () -> Unit) {
     Surface(color = Color(0xF00B0C12), contentColor = Color.White, modifier = Modifier.fillMaxSize()) {
         Column(
-            Modifier.padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally,
+            clear.padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
         ) { content() }
     }
 }
 
 @Composable
-private fun HandoverCard(room: Room, s: RoomUiState, held: Boolean, modifier: Modifier) {
+private fun HandoverCard(room: Room, s: RoomUiState, h: HandoverUi, modifier: Modifier) {
     val cur = s.current() ?: return
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(20.dp), shadowElevation = 8.dp, modifier = modifier.fillMaxWidth().padding(12.dp)) {
         Column(Modifier.padding(16.dp)) {
             Text("Is ${cur.singer} ready?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = room::startNow, modifier = Modifier.weight(1f).height(48.dp)) { Text("Start now") }
-                FilledTonalButton(onClick = { if (held) room.resumeHandover() else room.holdHandover() }, modifier = Modifier.weight(1f).height(48.dp)) {
-                    Text(if (held) "Resume" else "Wait")
+            if (!h.committed) {
+                val held = h.startsAtMs == null
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = room::startNow, modifier = Modifier.weight(1f).height(48.dp)) { Text("Start now") }
+                    FilledTonalButton(onClick = { if (held) room.resumeHandover() else room.holdHandover() }, modifier = Modifier.weight(1f).height(48.dp)) {
+                        Text(if (held) "Resume" else "Wait")
+                    }
                 }
             }
             if (s.upcoming().isNotEmpty()) {
@@ -282,7 +423,7 @@ private fun HandoverCard(room: Room, s: RoomUiState, held: Boolean, modifier: Mo
 
 @Composable
 private fun RoomContent(
-    room: Room, s: RoomUiState, onSettings: () -> Unit, onAdd: () -> Unit, onSinger: (String) -> Unit, onRemove: (QueueItem) -> Unit,
+    room: Room, s: RoomUiState, queueScroll: LazyListState, onSettings: () -> Unit, onAdd: () -> Unit, onSinger: (String) -> Unit, onRemove: (QueueItem) -> Unit,
 ) {
     val cur = s.current()
     val playing = s.status == "PLAYING" || s.status == "BUFFERING"
@@ -311,7 +452,7 @@ private fun RoomContent(
                 TipIconButton(AppIcons.Skip, "Skip song", { room.control("SKIP") }, enabled = cur != null, look = ButtonLook.TONAL)
             }
             HorizontalDivider()
-            QueueList(s, onSinger, onRemove)
+            QueueList(s, queueScroll, onSinger, onRemove)
         }
         ExtendedFloatingActionButton(
             onClick = onAdd, icon = { Icon(AppIcons.Plus, null) }, text = { Text("Add a song", fontWeight = FontWeight.Bold) },
@@ -323,12 +464,12 @@ private fun RoomContent(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun QueueList(s: RoomUiState, onSinger: (String) -> Unit, onRemove: (QueueItem) -> Unit) {
+private fun QueueList(s: RoomUiState, scroll: LazyListState, onSinger: (String) -> Unit, onRemove: (QueueItem) -> Unit) {
     val list = s.upcoming()
     // When each song starts: what's left now, plus a countdown and a song length for every one before it.
     var wait = if (s.status == "IDLE") s.current()?.durationMs ?: 0L else (s.durationMs - s.positionMs).coerceAtLeast(0)
     val waits = list.map { q -> wait += Room.HANDOVER_MS; val w = wait; wait += q.durationMs; q.id to w }.toMap()
-    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 8.dp, bottom = 88.dp)) {
+    LazyColumn(state = scroll, contentPadding = PaddingValues(start = 16.dp, end = 8.dp, bottom = 88.dp)) {
         item(key = "title") {
             Row(Modifier.padding(top = 12.dp, bottom = 4.dp)) {
                 Text("Up next", fontWeight = FontWeight.Bold)

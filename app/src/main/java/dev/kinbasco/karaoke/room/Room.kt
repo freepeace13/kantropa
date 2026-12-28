@@ -41,8 +41,11 @@ data class Member(val sessionId: String, val id: String, val name: String, val u
 
 data class SearchUi(val query: String = "", val loading: Boolean = false, val results: List<SearchResultItem> = emptyList(), val error: String? = null)
 
-/** "Pass the mic" countdown for the Host's screen. startsAtMs is [HostClock] time; null = on hold. */
-data class HandoverUi(val itemId: String, val startsAtMs: Double?)
+/**
+ * "Pass the mic" countdown for the Host's screen. [startsAtMs] is [HostClock] time; null = on hold.
+ * [committed]: the countdown is over or was skipped, so it can't be held; the song starts when it's ready.
+ */
+data class HandoverUi(val itemId: String, val startsAtMs: Double?, val committed: Boolean = false)
 
 data class RoomUiState(
     val roomCode: String = "",
@@ -95,6 +98,7 @@ class Room(context: Context, private val cache: MediaCache) : HostPlayer.Events 
     private var readyTimer: Job? = null
     private var handover: HandoverUi? = null
     private var handoverJob: Job? = null
+    private var sentHandover: HandoverDto? = null // what Guests were last told
     private var handedOverId: String? = null // the current item, once its countdown is over
     private var preloadJob: Job? = null
     private val searchCache = object : LinkedHashMap<String, List<SearchResultItem>>(32, 0.75f, true) {
@@ -190,7 +194,7 @@ class Room(context: Context, private val cache: MediaCache) : HostPlayer.Events 
         val h = handover ?: return
         handoverJob?.cancel()
         handedOverId = h.itemId
-        setHandover(h.copy(startsAtMs = HostClock.now()))
+        setHandover(h.copy(startsAtMs = HostClock.now(), committed = true))
         maybeStartCurrent()
     }
 
@@ -264,7 +268,7 @@ class Room(context: Context, private val cache: MediaCache) : HostPlayer.Events 
     private fun setSinger(id: String, name: String, byId: String, isHost: Boolean): Boolean {
         if (!queue.setSinger(id, name, byId, isHost)) return false
         broadcast(QueueUpdated(queueDtos(), queue.currentId))
-        if (handover?.itemId == id) broadcast(HandoverMsg(handoverDto()))
+        if (handover?.itemId == id) sendHandover()
         pushUi()
         return true
     }
@@ -330,6 +334,7 @@ class Room(context: Context, private val cache: MediaCache) : HostPlayer.Events 
         handoverJob = scope.launch {
             delay(ms)
             handedOverId = itemId
+            setHandover(handover?.copy(committed = true))
             maybeStartCurrent()
         }
     }
@@ -338,8 +343,16 @@ class Room(context: Context, private val cache: MediaCache) : HostPlayer.Events 
         if (h == null) handoverJob?.cancel()
         if (h == handover) return
         handover = h
-        broadcast(HandoverMsg(handoverDto()))
+        sendHandover()
         pushUi()
+    }
+
+    /** Only when what Guests see changes: being committed is for the Host's screen alone. */
+    private fun sendHandover() {
+        val dto = handoverDto()
+        if (dto == sentHandover) return
+        sentHandover = dto
+        broadcast(HandoverMsg(dto))
     }
 
     private fun handoverDto(): HandoverDto? {
@@ -352,7 +365,10 @@ class Room(context: Context, private val cache: MediaCache) : HostPlayer.Events 
 
     /** Current item: countdown first, then play it as soon as it's downloaded. */
     private fun maybeStartCurrent() {
-        val cur = queue.current() ?: return setHandover(null)
+        val cur = queue.current()
+        // A finished countdown counts only while its song stays current: "Sing later" can bring it back.
+        if (handedOverId != cur?.id) handedOverId = null
+        if (cur == null) return setHandover(null)
         if (startedId == cur.id) return
         if (handedOverId != cur.id) {
             if (handover?.itemId != cur.id) countDown(cur.id, HANDOVER_MS)

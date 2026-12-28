@@ -82,6 +82,8 @@ function queueChanged() {
 
 function maybeStart() {
   const cur = item(currentId);
+  // A finished countdown counts only while its song stays current: "Sing later" can bring it back.
+  if (handedOverId !== cur?.queueItemId) handedOverId = null;
   if (!cur) return setHandover(null);
   if (started) return;
   if (handedOverId !== cur.queueItemId) {
@@ -124,7 +126,8 @@ function finish(state) {
 
 const actions = {
   start: () => { if (handover) { handedOverId = handover.queueItemId; clearTimeout(handoverTimer); setHandover({ ...handover, startsAtMs: now() }); maybeStart(); } },
-  hold: () => { if (handover) { clearTimeout(handoverTimer); setHandover({ queueItemId: handover.queueItemId }); } },
+  // Too late once the countdown is committed, as in the app.
+  hold: () => { if (handover && handedOverId !== handover.queueItemId) { clearTimeout(handoverTimer); setHandover({ queueItemId: handover.queueItemId }); } },
   resume: () => { if (handover && !handover.startsAtMs) countDown(handover.queueItemId, 5000); },
   later: () => {
     const next = waiting()[0];

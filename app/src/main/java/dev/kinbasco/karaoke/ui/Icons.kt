@@ -22,6 +22,7 @@ object AppIcons {
     val Sound = icon("Sound", Line("M4 9v6h4l5 4v-14l-5 4zM17 9a4 4 0 0 1 0 6"))
     val People = icon("People", Line("M5.5 8a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0M3 20c0 -4 2.5 -6 6 -6s6 2 6 6M16 5a3.5 3.5 0 0 1 0 6.5M18 14.5c2 0.8 3 2.7 3 5.5"))
     val Mic = icon("Mic", Line("M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1 -6 0zM5 11a7 7 0 0 0 14 0M12 18v3"))
+    val Full = icon("Full", Line("M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"))
     val Down = icon("Down", Line("M6 9l6 6l6 -6"))
 
     private class Line(val path: String, val width: Float = 2f, val filled: Boolean = false)
