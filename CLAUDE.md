@@ -29,6 +29,8 @@ The specs are in the claude.ai project "Local-sync Online Karaoke App", not in t
 
 ## Commands
 - Build: `./gradlew assembleDebug` · install: `./gradlew installDebug` · tests: `./gradlew testDebugUnitTest`
+- Development builds install as `dev.kinbasco.kantropa.debug`, next to a release.
+- Release: set `kantropa.version` in `gradle.properties`, merge, then push the matching tag (`v0.1.0`). CI builds a **draft** GitHub release. Steps and the signing key: `docs/RELEASING.md`
 - Logs: `adb logcat -s Room RoomServer SongFetcher InnerTube NetUtil`
 - Hotspot without a phone: turn it on in the emulator's Settings (`adb shell am start -a android.settings.TETHER_SETTINGS`), then reach the room with `adb forward tcp:18080 tcp:8080` and `adb forward tcp:8081 tcp:8081` (Guest page: `http://127.0.0.1:18080/`)
 - Guest page without a phone: `node tools/mock-host/server.mjs --video <mp4>` → `http://localhost:8080/`
@@ -46,6 +48,8 @@ The specs are in the claude.ai project "Local-sync Online Karaoke App", not in t
 - **The Guest page must work offline from the internet:** no CDN scripts, fonts or icons. Everything is bundled.
 - **The video stays visible** while sheets are open, on the Host and the Guest page. Don't replace `Panel` with `ModalBottomSheet`.
 - **Songs live only as long as the room:** they stay in the app's private cache and `Room.close()` deletes them. Don't keep songs between rooms or add a way to export them.
+- **Never commit a signing key**, and never replace the release key: phones refuse an update signed with another one.
+- **Update `assets/licenses/NOTICE.txt`** when you add a library.
 - **Never re-encode media** and never commit downloaded songs, `build/` or `local.properties`.
 - **Don't loosen validation** (`domain/Validation.kt`): video IDs become cache folder names.
 - YouTube client profiles live in `media/InnerTube.kt` and must stay in sync with `karaoke-poc/probe/innertube.mjs`. If YouTube changes something, update both and say what changed.

@@ -5,6 +5,15 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+// X.Y.Z from gradle.properties. Y and Z stay below 100, so the version code always goes up: 1.4.2 -> 10402.
+val appVersion = providers.gradleProperty("kantropa.version").get()
+val appVersionCode = Regex("""(\d+)\.(\d{1,2})\.(\d{1,2})""").matchEntire(appVersion)
+    ?.destructured?.let { (major, minor, patch) -> major.toInt() * 10_000 + minor.toInt() * 100 + patch.toInt() }
+    ?: error("kantropa.version must be X.Y.Z, with Y and Z below 100, but is \"$appVersion\"")
+
+// Set by the release workflow. Without it, release builds are unsigned and won't install.
+val releaseKeystore = providers.environmentVariable("KANTROPA_KEYSTORE").orNull
+
 android {
     namespace = "dev.kinbasco.karaoke"
     compileSdk = 35
@@ -12,8 +21,24 @@ android {
         applicationId = "dev.kinbasco.kantropa" // the code keeps the dev.kinbasco.karaoke package
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0-m1"
+        versionCode = appVersionCode
+        versionName = appVersion
+    }
+    signingConfigs {
+        if (releaseKeystore != null) create("release") {
+            storeFile = file(releaseKeystore)
+            storePassword = System.getenv("KANTROPA_KEYSTORE_PASSWORD")
+            keyAlias = "kantropa"
+            keyPassword = System.getenv("KANTROPA_KEYSTORE_PASSWORD")
+        }
+    }
+    buildTypes {
+        // Its own ID, so a development build and a downloaded release can be on the same phone.
+        debug {
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
+        release { signingConfig = signingConfigs.findByName("release") }
     }
     buildFeatures { compose = true }
     compileOptions {
