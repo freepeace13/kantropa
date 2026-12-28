@@ -16,7 +16,8 @@ The specs are in the claude.ai project "Local-sync Online Karaoke App", not in t
 - Guest page on an iPhone (Brave): the layout with the keyboard open.
 
 **Not checked**
-- The Kantropa branding on Android: the new launcher and notification icons, the start screen logo and the new application ID were added without an Android build.
+- The Kantropa branding on a screen: the new launcher and notification icons and the start screen logo build in CI, but nobody has looked at them on a phone or emulator yet.
+- The release workflow: it has never run with a real signing key.
 - A Guest playing a song over a real hotspot's Wi-Fi. The emulator's hotspot was only tested with the Guest connected through `adb forward`; a second emulator could join and ping the Host, but crashed before it loaded the page.
 - The NetUtil rule for VPNs, landscape on a real phone, and changing the singer in the app.
 
@@ -29,6 +30,8 @@ The specs are in the claude.ai project "Local-sync Online Karaoke App", not in t
 
 ## Commands
 - Build: `./gradlew assembleDebug` · install: `./gradlew installDebug` · tests: `./gradlew testDebugUnitTest`
+- Development builds install as `dev.kinbasco.kantropa.debug`, next to a release.
+- Release: set `kantropa.version` in `gradle.properties`, merge, then push the matching tag (`v0.1.0`). CI builds a **draft** GitHub release. Steps and the signing key: `docs/RELEASING.md`
 - Logs: `adb logcat -s Room RoomServer SongFetcher InnerTube NetUtil`
 - Hotspot without a phone: turn it on in the emulator's Settings (`adb shell am start -a android.settings.TETHER_SETTINGS`), then reach the room with `adb forward tcp:18080 tcp:8080` and `adb forward tcp:8081 tcp:8081` (Guest page: `http://127.0.0.1:18080/`)
 - Guest page without a phone: `node tools/mock-host/server.mjs --video <mp4>` → `http://localhost:8080/`
@@ -46,6 +49,8 @@ The specs are in the claude.ai project "Local-sync Online Karaoke App", not in t
 - **The Guest page must work offline from the internet:** no CDN scripts, fonts or icons. Everything is bundled.
 - **The video stays visible** while sheets are open, on the Host and the Guest page. Don't replace `Panel` with `ModalBottomSheet`.
 - **Songs live only as long as the room:** they stay in the app's private cache and `Room.close()` deletes them. Don't keep songs between rooms or add a way to export them.
+- **Never commit a signing key**, and never replace the release key: phones refuse an update signed with another one.
+- **Update `assets/licenses/NOTICE.txt`** when you add a library.
 - **Never re-encode media** and never commit downloaded songs, `build/` or `local.properties`.
 - **Don't loosen validation** (`domain/Validation.kt`): video IDs become cache folder names.
 - YouTube client profiles live in `media/InnerTube.kt` and must stay in sync with `karaoke-poc/probe/innertube.mjs`. If YouTube changes something, update both and say what changed.

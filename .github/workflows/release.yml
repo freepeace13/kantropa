@@ -1,0 +1,85 @@
+# Builds the signed APK for a version tag (v0.1.0) and attaches it to a draft GitHub release.
+# The draft only goes public when it's published by hand, after trying the APK on a phone.
+# Run by hand (Actions > Release > Run workflow), it builds the signed APK without making a release.
+#
+# Needs two repository secrets (docs/RELEASING.md):
+#   KANTROPA_KEYSTORE_BASE64    the .jks file, base64-encoded
+#   KANTROPA_KEYSTORE_PASSWORD
+# Always the same key: Android only installs an update signed like the version already on the phone.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Check the version
+        run: |
+          version=$(sed -n 's/^kantropa\.version=//p' gradle.properties)
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::The tag is $GITHUB_REF_NAME, but gradle.properties says $version"; exit 1; }
+            git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::The tagged commit isn't on main"; exit 1; }
+          fi
+          echo "APK=kantropa-v$version.apk" >> "$GITHUB_ENV"
+      # No Gradle cache here: a release is built from scratch.
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Unit tests
+        run: ./gradlew --no-daemon testDebugUnitTest
+      - name: Build the signed APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KANTROPA_KEYSTORE_BASE64 }}
+          KANTROPA_KEYSTORE_PASSWORD: ${{ secrets.KANTROPA_KEYSTORE_PASSWORD }}
+          KANTROPA_KEYSTORE: ${{ runner.temp }}/release.jks
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KANTROPA_KEYSTORE_PASSWORD" ]; then
+            echo "::error::The signing secrets aren't set. See docs/RELEASING.md."; exit 1
+          fi
+          trap 'rm -f "$KANTROPA_KEYSTORE"' EXIT
+          echo "$KEYSTORE_BASE64" | base64 -d > "$KANTROPA_KEYSTORE"
+          ./gradlew --no-daemon assembleRelease
+      - name: Check the signature and name the files
+        run: |
+          mkdir out
+          cp app/build/outputs/apk/release/app-release.apk "out/$APK"
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          cert=$("$apksigner" verify --print-certs "out/$APK")
+          cd out && sha256sum "$APK" > "$APK.sha256"
+          { echo "### $APK"; echo '```'; cat "$APK.sha256"; echo "$cert"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: out/*
+          if-no-files-found: error
+
+  release:
+    needs: android
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        with:
+          name: release
+          path: out
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" out/* --draft --verify-tag \
+            --title "Kantropa $GITHUB_REF_NAME" --notes-file .github/release-notes.md --generate-notes

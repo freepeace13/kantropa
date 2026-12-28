@@ -19,7 +19,15 @@ With **Kantropa** (*kanta*, song + *tropa*, your group of friends), nobody borro
 
 There is no server and no account. The host phone serves the page, the queue and the video over your Wi-Fi, or over its own hotspot where there's no Wi-Fi.
 
-> **Status: early proof of concept.** The basic flow works (milestone M1). There is no release to download yet, so you need to build it yourself.
+> **Status: early proof of concept.** The basic flow works (milestone M1). Expect rough edges.
+
+## Install
+You need an Android 8+ phone for the host. Guests install nothing.
+
+1. On that phone, download `kantropa-v….apk` from the [latest release](https://github.com/freepeace13/kantropa/releases/latest). If the page shows no release, there isn't one yet: build the app yourself (below).
+2. Open the file and allow your browser to install apps when Android asks.
+
+**To update,** install the newer APK over the old one. The app doesn't update itself. Each release comes with a `.sha256` file if you want to check the download.
 
 ## Build and run
 You need an Android 8+ phone and a recent Android Studio.
@@ -27,6 +35,8 @@ You need an Android 8+ phone and a recent Android Studio.
 - **Android Studio:** open this folder, let Gradle sync, then press **Run**.
 - **Command line:** `./gradlew installDebug`, with the Android SDK set up (`local.properties` → `sdk.dir`).
 - **Unit tests:** `./gradlew testDebugUnitTest`
+
+Development builds have their own app ID, so they install next to a downloaded release. To publish a version, see [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Try it
 1. Put the host phone and a second phone on the **same Wi-Fi**.
@@ -71,4 +81,4 @@ Kantropa is a personal, non-commercial experiment. It is **not affiliated with, 
 It finds karaoke videos on YouTube and downloads them to the host phone without using YouTube's official API. Songs are deleted when the room ends, and there is no way to export them. YouTube's terms may not allow this kind of use, and it can stop working at any time. You are responsible for how you use it.
 
 ## License
-No license has been chosen yet, so all rights are reserved for now. You can read the code, but please ask before reusing it.
+[MIT](LICENSE) for the code in this repository. It gives no rights to YouTube content. The libraries in the app keep their own licenses: see [the notices](app/src/main/assets/licenses/NOTICE.txt).

@@ -9,6 +9,7 @@ import dev.kinbasco.karaoke.protocol.decodeClient
 import dev.kinbasco.karaoke.protocol.encode
 import dev.kinbasco.karaoke.room.GuestTransport
 import dev.kinbasco.karaoke.room.Room
+import io.ktor.http.CacheControl
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.install
 import io.ktor.server.cio.CIO
@@ -96,7 +97,10 @@ class RoomServer(private val room: Room, private val pagePort: Int = 8080, priva
                         if (session.closeRequested) runCatching { close(CloseReason(CloseReason.Codes.NORMAL, "replaced")) }
                     }
                 }
-                staticResources("/", "guest", index = "index.html")
+                staticResources("/", "guest", index = "index.html") {
+                    // A phone must not keep the page of an older app version: page and app share one protocol.
+                    cacheControl { listOf(CacheControl.NoStore(null)) }
+                }
             }
         }.start(wait = false)
 
