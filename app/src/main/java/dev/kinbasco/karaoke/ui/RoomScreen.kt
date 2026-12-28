@@ -2,6 +2,7 @@ package dev.kinbasco.karaoke.ui
 
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Image
@@ -37,8 +38,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -272,6 +277,21 @@ private fun secondsUntil(startsAtMs: Double?): Int? {
 private fun RoomUiState.current(): QueueItem? = queue.firstOrNull { it.id == currentId }
 private fun RoomUiState.upcoming(): List<QueueItem> = queue.filter { it.id != currentId && !it.state.finished }
 
+/** Whether a screen reader such as TalkBack is exploring by touch. */
+@Composable
+private fun touchExploration(): Boolean {
+    val context = LocalContext.current
+    val manager = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
+    var on by remember { mutableStateOf(manager.isTouchExplorationEnabled) }
+    DisposableEffect(manager) {
+        val listener = AccessibilityManager.TouchExplorationStateChangeListener { on = it }
+        manager.addTouchExplorationStateChangeListener(listener)
+        on = manager.isTouchExplorationEnabled
+        onDispose { manager.removeTouchExplorationStateChangeListener(listener) }
+    }
+    return on
+}
+
 @Composable
 private fun Stage(room: Room, s: RoomUiState, full: Boolean, onFull: (Boolean) -> Unit, overlay: @Composable BoxScope.() -> Unit) {
     val cur = s.current()
@@ -281,10 +301,13 @@ private fun Stage(room: Room, s: RoomUiState, full: Boolean, onFull: (Boolean) -
     val playing = s.status == "PLAYING" && s.handover == null && cur != null
     var taps by remember { mutableIntStateOf(0) }
     var justShown by remember { mutableStateOf(true) }
-    LaunchedEffect(playing, full, taps) {
+    // With a screen reader it stays up, and Android's "Time to take action" setting can lengthen the moment.
+    val exploring = touchExploration()
+    val accessibility = LocalAccessibilityManager.current
+    LaunchedEffect(playing, full, taps, exploring) {
         justShown = true
-        if (playing) {
-            delay(BUTTON_MS)
+        if (playing && !exploring) {
+            delay(accessibility?.calculateRecommendedTimeoutMillis(BUTTON_MS, containsIcons = true, containsControls = true) ?: BUTTON_MS)
             justShown = false
         }
     }
@@ -297,7 +320,10 @@ private fun Stage(room: Room, s: RoomUiState, full: Boolean, onFull: (Boolean) -
             // Outside full screen the cutout is already padded for, so this adds nothing.
             modifier = Modifier.displayCutoutPadding().fillMaxSize(),
         )
-        Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null, onClickLabel = "Show the full screen button") { taps++ })
+        // Only there while the button is hidden, so it's never a second, unnamed thing to focus beside it.
+        if (playing && !justShown) {
+            Box(Modifier.fillMaxSize().semantics { contentDescription = "Video" }.clickable(interactionSource = null, indication = null, onClickLabel = "Show the full screen button") { taps++ })
+        }
         val h = s.handover
         if (h != null && cur != null) {
             val secs = secondsUntil(h.startsAtMs)
