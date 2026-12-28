@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -265,13 +266,14 @@ private fun Stage(room: Room, s: RoomUiState, full: Boolean, onFull: (Boolean) -
     val cur = s.current()
     val next = s.upcoming().firstOrNull()
     val left = s.durationMs - s.positionMs
-    // In full screen the video runs edge to edge, but text and buttons stay clear of the camera cutout.
+    // In full screen only the black background runs under the camera cutout: the video, text and buttons stay clear.
     val clear = if (full) Modifier.safeDrawingPadding() else Modifier
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
             factory = { ctx -> PlayerView(ctx).apply { useController = false; player = room.player.exo } },
             onRelease = { it.player = null },
-            modifier = Modifier.fillMaxSize(),
+            // Outside full screen the cutout is already padded for, so this adds nothing.
+            modifier = Modifier.displayCutoutPadding().fillMaxSize(),
         )
         val h = s.handover
         if (h != null && cur != null) {
