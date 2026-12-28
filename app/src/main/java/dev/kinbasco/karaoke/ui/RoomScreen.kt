@@ -25,7 +25,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -93,6 +95,8 @@ fun RoomScreen(room: Room, onEnd: () -> Unit) {
     var confirmEnd by rememberSaveable { mutableStateOf(false) }
     var full by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
+    // Held here so the queue keeps its place while full screen takes it out of the composition.
+    val queueScroll = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
     fun notify(text: String, action: String, onAction: () -> Unit) {
@@ -111,7 +115,7 @@ fun RoomScreen(room: Room, onEnd: () -> Unit) {
     val lower: @Composable (Modifier) -> Unit = { modifier ->
         Box(modifier) {
             RoomContent(
-                room, s,
+                room, s, queueScroll,
                 onSettings = { panel = PanelKind.SETTINGS },
                 onAdd = { panel = PanelKind.SEARCH },
                 onSinger = { singerFor = it; panel = PanelKind.SINGER },
@@ -122,7 +126,8 @@ fun RoomScreen(room: Room, onEnd: () -> Unit) {
                 PanelKind.NONE -> s.handover?.let { HandoverCard(room, s, held = it.startsAtMs == null, Modifier.align(Alignment.BottomCenter)) }
                 PanelKind.SEARCH -> Panel("Add a song", close, fill = true) {
                     SearchContent(s, onSearch = room::hostSearch) { r ->
-                        room.hostAdd(r)?.let { id -> notify("Added ${r.title}", "Set singer") { singerFor = id; panel = PanelKind.SINGER } }
+                        room.hostAdd(r)?.let { id -> // Sheets don't show in full screen, and the message can still be up when it opens.
+                        notify("Added ${r.title}", "Set singer") { full = false; singerFor = id; panel = PanelKind.SINGER } }
                     }
                 }
                 PanelKind.INVITE -> Panel("Invite guests", close) { InviteContent(endpoints) }
@@ -278,7 +283,7 @@ private fun Stage(room: Room, s: RoomUiState, full: Boolean, onFull: (Boolean) -
         val h = s.handover
         if (h != null && cur != null) {
             val secs = secondsUntil(h.startsAtMs)
-            Cover {
+            Cover(clear) {
                 Text("Pass the mic to ${cur.singer}", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(cur.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(
@@ -292,11 +297,11 @@ private fun Stage(room: Room, s: RoomUiState, full: Boolean, onFull: (Boolean) -
                 // The card with these buttons is under the video, so full screen needs its own.
                 if (full) Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = room::startNow) { Text("Start now") }
-                    FilledTonalButton(onClick = { if (secs == null) room.resumeHandover() else room.holdHandover() }) { Text(if (secs == null) "Resume" else "Wait") }
+                    if (!h.committed) FilledTonalButton(onClick = { if (secs == null) room.resumeHandover() else room.holdHandover() }) { Text(if (secs == null) "Resume" else "Wait") }
                 }
             }
         } else if (cur == null) {
-            Cover {
+            Cover(clear) {
                 Text(fil("Walang gustong kumanta? Himala."), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                 Text("Add a song to get going.")
             }
@@ -324,10 +329,10 @@ private fun Stage(room: Room, s: RoomUiState, full: Boolean, onFull: (Boolean) -
 }
 
 @Composable
-private fun Cover(content: @Composable () -> Unit) {
+private fun Cover(clear: Modifier, content: @Composable () -> Unit) {
     Surface(color = Color(0xF00B0C12), contentColor = Color.White, modifier = Modifier.fillMaxSize()) {
         Column(
-            Modifier.padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally,
+            clear.padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
         ) { content() }
     }
@@ -342,7 +347,7 @@ private fun HandoverCard(room: Room, s: RoomUiState, held: Boolean, modifier: Mo
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = room::startNow, modifier = Modifier.weight(1f).height(48.dp)) { Text("Start now") }
-                FilledTonalButton(onClick = { if (held) room.resumeHandover() else room.holdHandover() }, modifier = Modifier.weight(1f).height(48.dp)) {
+                if (s.handover?.committed != true) FilledTonalButton(onClick = { if (held) room.resumeHandover() else room.holdHandover() }, modifier = Modifier.weight(1f).height(48.dp)) {
                     Text(if (held) "Resume" else "Wait")
                 }
             }
@@ -357,7 +362,7 @@ private fun HandoverCard(room: Room, s: RoomUiState, held: Boolean, modifier: Mo
 
 @Composable
 private fun RoomContent(
-    room: Room, s: RoomUiState, onSettings: () -> Unit, onAdd: () -> Unit, onSinger: (String) -> Unit, onRemove: (QueueItem) -> Unit,
+    room: Room, s: RoomUiState, queueScroll: LazyListState, onSettings: () -> Unit, onAdd: () -> Unit, onSinger: (String) -> Unit, onRemove: (QueueItem) -> Unit,
 ) {
     val cur = s.current()
     val playing = s.status == "PLAYING" || s.status == "BUFFERING"
@@ -386,7 +391,7 @@ private fun RoomContent(
                 TipIconButton(AppIcons.Skip, "Skip song", { room.control("SKIP") }, enabled = cur != null, look = ButtonLook.TONAL)
             }
             HorizontalDivider()
-            QueueList(s, onSinger, onRemove)
+            QueueList(s, queueScroll, onSinger, onRemove)
         }
         ExtendedFloatingActionButton(
             onClick = onAdd, icon = { Icon(AppIcons.Plus, null) }, text = { Text("Add a song", fontWeight = FontWeight.Bold) },
@@ -398,12 +403,12 @@ private fun RoomContent(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun QueueList(s: RoomUiState, onSinger: (String) -> Unit, onRemove: (QueueItem) -> Unit) {
+private fun QueueList(s: RoomUiState, scroll: LazyListState, onSinger: (String) -> Unit, onRemove: (QueueItem) -> Unit) {
     val list = s.upcoming()
     // When each song starts: what's left now, plus a countdown and a song length for every one before it.
     var wait = if (s.status == "IDLE") s.current()?.durationMs ?: 0L else (s.durationMs - s.positionMs).coerceAtLeast(0)
     val waits = list.map { q -> wait += Room.HANDOVER_MS; val w = wait; wait += q.durationMs; q.id to w }.toMap()
-    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 8.dp, bottom = 88.dp)) {
+    LazyColumn(state = scroll, contentPadding = PaddingValues(start = 16.dp, end = 8.dp, bottom = 88.dp)) {
         item(key = "title") {
             Row(Modifier.padding(top = 12.dp, bottom = 4.dp)) {
                 Text("Up next", fontWeight = FontWeight.Bold)

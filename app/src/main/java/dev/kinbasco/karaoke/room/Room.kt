@@ -42,7 +42,8 @@ data class Member(val sessionId: String, val id: String, val name: String, val u
 data class SearchUi(val query: String = "", val loading: Boolean = false, val results: List<SearchResultItem> = emptyList(), val error: String? = null)
 
 /** "Pass the mic" countdown for the Host's screen. startsAtMs is [HostClock] time; null = on hold. */
-data class HandoverUi(val itemId: String, val startsAtMs: Double?)
+/** [committed]: the countdown is over or was skipped, so it can't be held; the song starts when it's ready. */
+data class HandoverUi(val itemId: String, val startsAtMs: Double?, val committed: Boolean = false)
 
 data class RoomUiState(
     val roomCode: String = "",
@@ -190,7 +191,7 @@ class Room(context: Context, private val cache: MediaCache) : HostPlayer.Events 
         val h = handover ?: return
         handoverJob?.cancel()
         handedOverId = h.itemId
-        setHandover(h.copy(startsAtMs = HostClock.now()))
+        setHandover(h.copy(startsAtMs = HostClock.now(), committed = true))
         maybeStartCurrent()
     }
 
@@ -330,6 +331,7 @@ class Room(context: Context, private val cache: MediaCache) : HostPlayer.Events 
         handoverJob = scope.launch {
             delay(ms)
             handedOverId = itemId
+            setHandover(handover?.copy(committed = true))
             maybeStartCurrent()
         }
     }
