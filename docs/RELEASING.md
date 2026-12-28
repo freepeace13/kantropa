@@ -21,7 +21,10 @@ Every release must be signed with the same key. **If you lose it, nobody can upd
    base64 < ~/kantropa-release.jks | tr -d '\n' | gh secret set KANTROPA_KEYSTORE_BASE64 -R freepeace13/kantropa
    gh secret set KANTROPA_KEYSTORE_PASSWORD -R freepeace13/kantropa
    ```
-4. Test it: **Actions → Release → Run workflow**. This builds the signed APK without making a release.
+4. Test it, once `release.yml` is on `main`. GitHub doesn't list a manually run workflow until it's on the default branch.
+   1. Open the repository's **Actions** tab and pick **Release** in the list of workflows on the left. It's a workflow, not the Releases page.
+   2. Click **Run workflow**, keep the branch on `main`, and confirm.
+   3. When it finishes, download the signed APK from **Artifacts** on the run's page. This doesn't make a GitHub release.
 
 ## Every release
 1. In a pull request, set the new `kantropa.version`. Merge it when CI passes.
