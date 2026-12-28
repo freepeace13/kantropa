@@ -16,15 +16,14 @@ The specs are in the claude.ai project "Local-sync Online Karaoke App", not in t
 - Guest page on an iPhone (Brave): the layout with the keyboard open.
 
 **Not checked**
-- The Kantropa branding on a screen: the new launcher and notification icons and the start screen logo build in CI, but nobody has looked at them on a phone or emulator yet.
-- The release workflow: it has never run with a real signing key.
+- Full screen on the Host: built in CI, not yet tried on a phone.
 - A Guest playing a song over a real hotspot's Wi-Fi. The emulator's hotspot was only tested with the Guest connected through `adb forward`; a second emulator could join and ping the Host, but crashed before it loaded the page.
 - The NetUtil rule for VPNs, landscape on a real phone, and changing the singer in the app.
 
 **Known leftovers**
 - YouTube sometimes answers 403 to the `VISIONOS` client; the retries recover.
 - The Guest never sends `DRIFT`, so the Host has no sync telemetry.
-- Rotating the Host during a song put the Guest about 200 ms off for about 4 s (emulator).
+- Rotating the Host during a song put the Guest about 200 ms off for about 4 s (emulator). The Host now keeps its video surface when it rotates, which should fix it; measure it again.
 - "Add a song" covers part of the queue on small and landscape screens.
 - The "Who's singing?" sheet may be very short with the keyboard open (not tried).
 
@@ -48,6 +47,7 @@ The specs are in the claude.ai project "Local-sync Online Karaoke App", not in t
 - **Protocol changes go in both places:** `protocol/Messages.kt` and the Guest page (`resources/guest/app.js`, `sync.js`), plus `tools/mock-host/server.mjs`.
 - **The Guest page must work offline from the internet:** no CDN scripts, fonts or icons. Everything is bundled.
 - **The video stays visible** while sheets are open, on the Host and the Guest page. Don't replace `Panel` with `ModalBottomSheet`.
+- **The Host's video keeps one place in the composition** (`RoomLayout`). Don't move `Stage` between layouts or drop `configChanges`: a new video surface interrupts the song.
 - **Songs live only as long as the room:** they stay in the app's private cache and `Room.close()` deletes them. Don't keep songs between rooms or add a way to export them.
 - **Never commit a signing key**, and never replace the release key: phones refuse an update signed with another one.
 - **Update `assets/licenses/NOTICE.txt`** when you add a library.

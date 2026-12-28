@@ -1,16 +1,19 @@
 package dev.kinbasco.karaoke.ui
 
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,6 +25,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -29,13 +33,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.ui.PlayerView
 import dev.kinbasco.karaoke.R
@@ -81,6 +90,7 @@ fun RoomScreen(room: Room, onEnd: () -> Unit) {
     var panel by rememberSaveable { mutableStateOf(if (s.members.isEmpty() && s.queue.isEmpty()) PanelKind.INVITE else PanelKind.NONE) }
     var singerFor by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmEnd by rememberSaveable { mutableStateOf(false) }
+    var full by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -128,21 +138,21 @@ fun RoomScreen(room: Room, onEnd: () -> Unit) {
         }
     }
 
-    if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) {
-        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-            topBar()
-            Row(Modifier.weight(1f)) {
-                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) { Stage(room, s) }
-                lower(Modifier.weight(1f).fillMaxHeight())
-            }
-        }
-    } else {
-        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-            topBar()
-            Stage(room, s)
-            lower(Modifier.weight(1f).fillMaxWidth())
-        }
+    if (full) {
+        FullScreenWindow()
+        BackHandler { full = false }
     }
+    RoomLayout(
+        full = full,
+        landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE,
+        topBar = topBar,
+        stage = {
+            Stage(room, s, full, onFull = { on -> if (on) panel = PanelKind.NONE; full = on }) {
+                if (full) SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = 8.dp))
+            }
+        },
+        lower = { lower(Modifier.fillMaxSize()) },
+    )
 
     if (confirmEnd) {
         AlertDialog(
@@ -157,6 +167,53 @@ fun RoomScreen(room: Room, onEnd: () -> Unit) {
             },
             dismissButton = { TextButton(onClick = { confirmEnd = false }) { Text("Keep singing") } },
         )
+    }
+}
+
+/**
+ * Top bar, video, and everything else: stacked in portrait, video beside the rest in landscape, only the video in
+ * full screen. The video keeps its place in the composition in all three, so its surface survives the change and
+ * the song plays on. Moving it between a Row and a Column would create a new surface.
+ */
+@Composable
+private fun RoomLayout(
+    full: Boolean, landscape: Boolean, topBar: @Composable () -> Unit, stage: @Composable () -> Unit, lower: @Composable () -> Unit,
+) {
+    Layout(
+        contents = listOf({ if (!full) topBar() }, stage, { if (!full) lower() }),
+        modifier = Modifier.fillMaxSize().then(if (full) Modifier.background(Color.Black) else Modifier.safeDrawingPadding()),
+    ) { (topBars, stages, lowers), constraints ->
+        val w = constraints.maxWidth
+        val h = constraints.maxHeight
+        val top = topBars.map { it.measure(Constraints(minWidth = w, maxWidth = w, maxHeight = h)) }
+        val y = top.maxOfOrNull { it.height } ?: 0
+        val rest = (h - y).coerceAtLeast(0)
+        val stageW = if (landscape && !full) w / 2 else w
+        val stageH = if (full) h else (stageW * 9 / 16).coerceAtMost(rest)
+        val video = stages.map { it.measure(Constraints.fixed(stageW, stageH)) }
+        val lowerSize = if (landscape) Constraints.fixed(w - stageW, rest) else Constraints.fixed(w, rest - stageH)
+        val under = lowers.map { it.measure(lowerSize) }
+        layout(w, h) {
+            top.forEach { it.placeRelative(0, 0) }
+            video.forEach { it.placeRelative(0, y) }
+            under.forEach { if (landscape) it.placeRelative(stageW, y) else it.placeRelative(0, y + stageH) }
+        }
+    }
+}
+
+/** While shown: landscape, with the status and navigation bars hidden (a swipe from the edge shows them briefly). */
+@Composable
+private fun FullScreenWindow() {
+    val activity = LocalActivity.current ?: return
+    DisposableEffect(activity) {
+        val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+        bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        bars.hide(WindowInsetsCompat.Type.systemBars())
+        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        onDispose {
+            bars.show(WindowInsetsCompat.Type.systemBars())
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
     }
 }
 
@@ -204,11 +261,13 @@ private fun RoomUiState.current(): QueueItem? = queue.firstOrNull { it.id == cur
 private fun RoomUiState.upcoming(): List<QueueItem> = queue.filter { it.id != currentId && !it.state.finished }
 
 @Composable
-private fun Stage(room: Room, s: RoomUiState) {
+private fun Stage(room: Room, s: RoomUiState, full: Boolean, onFull: (Boolean) -> Unit, overlay: @Composable BoxScope.() -> Unit) {
     val cur = s.current()
     val next = s.upcoming().firstOrNull()
     val left = s.durationMs - s.positionMs
-    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black)) {
+    // In full screen the video runs edge to edge, but text and buttons stay clear of the camera cutout.
+    val clear = if (full) Modifier.safeDrawingPadding() else Modifier
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
             factory = { ctx -> PlayerView(ctx).apply { useController = false; player = room.player.exo } },
             onRelease = { it.player = null },
@@ -228,6 +287,11 @@ private fun Stage(room: Room, s: RoomUiState) {
                         else -> "Preparing ${cur.progress}%"
                     },
                 )
+                // The card with these buttons is under the video, so full screen needs its own.
+                if (full) Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = room::startNow) { Text("Start now") }
+                    FilledTonalButton(onClick = { if (secs == null) room.resumeHandover() else room.holdHandover() }) { Text(if (secs == null) "Resume" else "Wait") }
+                }
             }
         } else if (cur == null) {
             Cover {
@@ -237,7 +301,7 @@ private fun Stage(room: Room, s: RoomUiState) {
         } else if (next != null && s.durationMs > 0 && left in 1..CUE_MS) {
             Surface(
                 color = Color(0xE80B0C12), contentColor = Color.White, shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.align(Alignment.TopStart).padding(12.dp).widthIn(max = 300.dp),
+                modifier = Modifier.align(Alignment.TopStart).then(clear).padding(12.dp).widthIn(max = 300.dp),
             ) {
                 Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
                     Text("Next: ${next.title}", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -245,6 +309,15 @@ private fun Stage(room: Room, s: RoomUiState) {
                 }
             }
         }
+        Box(Modifier.align(if (full) Alignment.TopEnd else Alignment.BottomEnd).then(clear).padding(if (full) 12.dp else 4.dp)) {
+            CompositionLocalProvider(LocalContentColor provides Color.White) {
+                TipIconButton(
+                    if (full) AppIcons.Close else AppIcons.Full, if (full) "Exit full screen" else "Full screen", { onFull(!full) },
+                    Modifier.background(Color(0x990B0C12), CircleShape),
+                )
+            }
+        }
+        overlay()
     }
 }
 
