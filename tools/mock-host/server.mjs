@@ -82,6 +82,8 @@ function queueChanged() {
 
 function maybeStart() {
   const cur = item(currentId);
+  // A finished countdown counts only while its song stays current: "Sing later" can bring it back.
+  if (handedOverId !== cur?.queueItemId) handedOverId = null;
   if (!cur) return setHandover(null);
   if (started) return;
   if (handedOverId !== cur.queueItemId) {
