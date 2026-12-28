@@ -126,7 +126,8 @@ function finish(state) {
 
 const actions = {
   start: () => { if (handover) { handedOverId = handover.queueItemId; clearTimeout(handoverTimer); setHandover({ ...handover, startsAtMs: now() }); maybeStart(); } },
-  hold: () => { if (handover) { clearTimeout(handoverTimer); setHandover({ queueItemId: handover.queueItemId }); } },
+  // Too late once the countdown is committed, as in the app.
+  hold: () => { if (handover && handedOverId !== handover.queueItemId) { clearTimeout(handoverTimer); setHandover({ queueItemId: handover.queueItemId }); } },
   resume: () => { if (handover && !handover.startsAtMs) countDown(handover.queueItemId, 5000); },
   later: () => {
     const next = waiting()[0];
