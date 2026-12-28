@@ -98,6 +98,7 @@ class Room(context: Context, private val cache: MediaCache) : HostPlayer.Events 
     private var readyTimer: Job? = null
     private var handover: HandoverUi? = null
     private var handoverJob: Job? = null
+    private var sentHandover: HandoverDto? = null // what Guests were last told
     private var handedOverId: String? = null // the current item, once its countdown is over
     private var preloadJob: Job? = null
     private val searchCache = object : LinkedHashMap<String, List<SearchResultItem>>(32, 0.75f, true) {
@@ -267,7 +268,7 @@ class Room(context: Context, private val cache: MediaCache) : HostPlayer.Events 
     private fun setSinger(id: String, name: String, byId: String, isHost: Boolean): Boolean {
         if (!queue.setSinger(id, name, byId, isHost)) return false
         broadcast(QueueUpdated(queueDtos(), queue.currentId))
-        if (handover?.itemId == id) broadcast(HandoverMsg(handoverDto()))
+        if (handover?.itemId == id) sendHandover()
         pushUi()
         return true
     }
@@ -342,8 +343,16 @@ class Room(context: Context, private val cache: MediaCache) : HostPlayer.Events 
         if (h == null) handoverJob?.cancel()
         if (h == handover) return
         handover = h
-        broadcast(HandoverMsg(handoverDto()))
+        sendHandover()
         pushUi()
+    }
+
+    /** Only when what Guests see changes: being committed is for the Host's screen alone. */
+    private fun sendHandover() {
+        val dto = handoverDto()
+        if (dto == sentHandover) return
+        sentHandover = dto
+        broadcast(HandoverMsg(dto))
     }
 
     private fun handoverDto(): HandoverDto? {

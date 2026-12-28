@@ -67,6 +67,9 @@ import kotlin.math.roundToInt
 /** "Next: …" shows for the last 20 s of a song (same on the Guest page, CUE_MS). */
 private const val CUE_MS = 20_000L
 
+/** How long the full screen button stays up over a playing song. */
+private const val BUTTON_MS = 3_000L
+
 /** What's open over the area under the video. Only one at a time. */
 enum class PanelKind { NONE, SEARCH, INVITE, GUESTS, SETTINGS, SINGER }
 
@@ -274,6 +277,17 @@ private fun Stage(room: Room, s: RoomUiState, full: Boolean, onFull: (Boolean) -
     val cur = s.current()
     val next = s.upcoming().firstOrNull()
     val left = s.durationMs - s.positionMs
+    // The button would cover lyrics, so while a song plays it shows only for a moment: at first, and after a tap.
+    val playing = s.status == "PLAYING" && s.handover == null && cur != null
+    var taps by remember { mutableIntStateOf(0) }
+    var justShown by remember { mutableStateOf(true) }
+    LaunchedEffect(playing, full, taps) {
+        justShown = true
+        if (playing) {
+            delay(BUTTON_MS)
+            justShown = false
+        }
+    }
     // In full screen only the black background runs under the camera cutout: the video, text and buttons stay clear.
     val clear = if (full) Modifier.safeDrawingPadding() else Modifier
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -283,6 +297,7 @@ private fun Stage(room: Room, s: RoomUiState, full: Boolean, onFull: (Boolean) -
             // Outside full screen the cutout is already padded for, so this adds nothing.
             modifier = Modifier.displayCutoutPadding().fillMaxSize(),
         )
+        Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null, onClickLabel = "Show the full screen button") { taps++ })
         val h = s.handover
         if (h != null && cur != null) {
             val secs = secondsUntil(h.startsAtMs)
@@ -320,7 +335,7 @@ private fun Stage(room: Room, s: RoomUiState, full: Boolean, onFull: (Boolean) -
                 }
             }
         }
-        Box(Modifier.align(if (full) Alignment.TopEnd else Alignment.BottomEnd).then(clear).padding(if (full) 12.dp else 4.dp)) {
+        if (!playing || justShown) Box(Modifier.align(if (full) Alignment.TopEnd else Alignment.BottomEnd).then(clear).padding(if (full) 12.dp else 4.dp)) {
             CompositionLocalProvider(LocalContentColor provides Color.White) {
                 TipIconButton(
                     if (full) AppIcons.Close else AppIcons.Full, if (full) "Exit full screen" else "Full screen", { onFull(!full) },
