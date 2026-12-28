@@ -16,7 +16,8 @@ The specs are in the claude.ai project "Local-sync Online Karaoke App", not in t
 - Guest page on an iPhone (Brave): the layout with the keyboard open.
 
 **Not checked**
-- The Kantropa branding on Android: the new launcher and notification icons, the start screen logo and the new application ID were added without an Android build.
+- The Kantropa branding on a screen: the new launcher and notification icons and the start screen logo build in CI, but nobody has looked at them on a phone or emulator yet.
+- The release workflow: it has never run with a real signing key.
 - A Guest playing a song over a real hotspot's Wi-Fi. The emulator's hotspot was only tested with the Guest connected through `adb forward`; a second emulator could join and ping the Host, but crashed before it loaded the page.
 - The NetUtil rule for VPNs, landscape on a real phone, and changing the singer in the app.
 
