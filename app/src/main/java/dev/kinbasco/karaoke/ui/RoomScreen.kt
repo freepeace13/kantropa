@@ -55,6 +55,7 @@ import dev.kinbasco.karaoke.domain.ItemState
 import dev.kinbasco.karaoke.domain.QueueItem
 import dev.kinbasco.karaoke.net.NetUtil
 import dev.kinbasco.karaoke.playback.HostClock
+import dev.kinbasco.karaoke.room.HandoverUi
 import dev.kinbasco.karaoke.room.Room
 import dev.kinbasco.karaoke.room.RoomUiState
 import dev.kinbasco.karaoke.service.RoomRuntime
@@ -122,8 +123,10 @@ fun RoomScreen(room: Room, onEnd: () -> Unit) {
                 onRemove = { item -> if (room.hostRemove(item.id)) notify("Removed ${item.title}", "Undo") { room.hostRestore(item.id) } },
             )
             val close = { panel = PanelKind.NONE }
+            // Gone once it has no button left: committed, with no other song to sing first.
+            val card = s.handover?.takeIf { !it.committed || s.upcoming().isNotEmpty() }
             when (panel) {
-                PanelKind.NONE -> s.handover?.let { HandoverCard(room, s, held = it.startsAtMs == null, Modifier.align(Alignment.BottomCenter)) }
+                PanelKind.NONE -> if (card != null) HandoverCard(room, s, card, Modifier.align(Alignment.BottomCenter))
                 PanelKind.SEARCH -> Panel("Add a song", close, fill = true) {
                     SearchContent(s, onSearch = room::hostSearch) { r ->
                         room.hostAdd(r)?.let { id -> // Sheets don't show in full screen, and the message can still be up when it opens.
@@ -139,8 +142,8 @@ fun RoomScreen(room: Room, onEnd: () -> Unit) {
                     else Panel("Who's singing?", close) { SingerContent(item, s) { room.hostSetSinger(item.id, it); close() } }
                 }
             }
-            val lift = if (panel == PanelKind.NONE && s.handover == null) 84.dp else 8.dp // clear of "Add a song"
-            SnackbarHost(snackbar, Modifier.align(if (s.handover != null && panel == PanelKind.NONE) Alignment.TopCenter else Alignment.BottomCenter).padding(bottom = lift))
+            val lift = if (panel == PanelKind.NONE && card == null) 84.dp else 8.dp // clear of "Add a song"
+            SnackbarHost(snackbar, Modifier.align(if (card != null && panel == PanelKind.NONE) Alignment.TopCenter else Alignment.BottomCenter).padding(bottom = lift))
         }
     }
 
@@ -295,9 +298,10 @@ private fun Stage(room: Room, s: RoomUiState, full: Boolean, onFull: (Boolean) -
                     },
                 )
                 // The card with these buttons is under the video, so full screen needs its own.
-                if (full) Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Once the countdown is committed there's nothing left to press.
+                if (full && !h.committed) Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = room::startNow) { Text("Start now") }
-                    if (!h.committed) FilledTonalButton(onClick = { if (secs == null) room.resumeHandover() else room.holdHandover() }) { Text(if (secs == null) "Resume" else "Wait") }
+                    FilledTonalButton(onClick = { if (secs == null) room.resumeHandover() else room.holdHandover() }) { Text(if (secs == null) "Resume" else "Wait") }
                 }
             }
         } else if (cur == null) {
@@ -339,16 +343,19 @@ private fun Cover(clear: Modifier, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun HandoverCard(room: Room, s: RoomUiState, held: Boolean, modifier: Modifier) {
+private fun HandoverCard(room: Room, s: RoomUiState, h: HandoverUi, modifier: Modifier) {
     val cur = s.current() ?: return
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(20.dp), shadowElevation = 8.dp, modifier = modifier.fillMaxWidth().padding(12.dp)) {
         Column(Modifier.padding(16.dp)) {
             Text("Is ${cur.singer} ready?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = room::startNow, modifier = Modifier.weight(1f).height(48.dp)) { Text("Start now") }
-                if (s.handover?.committed != true) FilledTonalButton(onClick = { if (held) room.resumeHandover() else room.holdHandover() }, modifier = Modifier.weight(1f).height(48.dp)) {
-                    Text(if (held) "Resume" else "Wait")
+            if (!h.committed) {
+                val held = h.startsAtMs == null
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = room::startNow, modifier = Modifier.weight(1f).height(48.dp)) { Text("Start now") }
+                    FilledTonalButton(onClick = { if (held) room.resumeHandover() else room.holdHandover() }, modifier = Modifier.weight(1f).height(48.dp)) {
+                        Text(if (held) "Resume" else "Wait")
+                    }
                 }
             }
             if (s.upcoming().isNotEmpty()) {

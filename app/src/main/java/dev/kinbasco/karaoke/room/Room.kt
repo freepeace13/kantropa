@@ -41,8 +41,10 @@ data class Member(val sessionId: String, val id: String, val name: String, val u
 
 data class SearchUi(val query: String = "", val loading: Boolean = false, val results: List<SearchResultItem> = emptyList(), val error: String? = null)
 
-/** "Pass the mic" countdown for the Host's screen. startsAtMs is [HostClock] time; null = on hold. */
-/** [committed]: the countdown is over or was skipped, so it can't be held; the song starts when it's ready. */
+/**
+ * "Pass the mic" countdown for the Host's screen. [startsAtMs] is [HostClock] time; null = on hold.
+ * [committed]: the countdown is over or was skipped, so it can't be held; the song starts when it's ready.
+ */
 data class HandoverUi(val itemId: String, val startsAtMs: Double?, val committed: Boolean = false)
 
 data class RoomUiState(
@@ -354,7 +356,10 @@ class Room(context: Context, private val cache: MediaCache) : HostPlayer.Events 
 
     /** Current item: countdown first, then play it as soon as it's downloaded. */
     private fun maybeStartCurrent() {
-        val cur = queue.current() ?: return setHandover(null)
+        val cur = queue.current()
+        // A finished countdown counts only while its song stays current: "Sing later" can bring it back.
+        if (handedOverId != cur?.id) handedOverId = null
+        if (cur == null) return setHandover(null)
         if (startedId == cur.id) return
         if (handedOverId != cur.id) {
             if (handover?.itemId != cur.id) countDown(cur.id, HANDOVER_MS)

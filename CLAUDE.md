@@ -14,16 +14,18 @@ The specs are in the claude.ai project "Local-sync Online Karaoke App", not in t
 - Sync over home Wi-Fi with the phone: usually within 20 ms, up to 40 ms after a song start. `sync.js` leaves anything under 40 ms alone.
 - Network changes on the emulator with a room open: Wi-Fi to hotspot and back. The QR code follows within a few seconds. A song kept playing through hotspot to Wi-Fi; the other direction was tried with an empty queue.
 - Guest page on an iPhone (Brave): the layout with the keyboard open.
+- The signed `v0.1.0` release APK on the emulator: installs, plays in sync with a desktop Chrome Guest, and shows the Kantropa logo, launcher icon and notification icon.
+- Full screen on the Host, on the emulator only: entering and leaving mid-song without sound dropouts, the cue and countdown, and an emulated camera cutout.
 
 **Not checked**
-- Full screen on the Host: built in CI, not yet tried on a phone.
+- Full screen on the Host on a real phone.
 - A Guest playing a song over a real hotspot's Wi-Fi. The emulator's hotspot was only tested with the Guest connected through `adb forward`; a second emulator could join and ping the Host, but crashed before it loaded the page.
 - The NetUtil rule for VPNs, landscape on a real phone, and changing the singer in the app.
 
 **Known leftovers**
 - YouTube sometimes answers 403 to the `VISIONOS` client; the retries recover.
 - The Guest never sends `DRIFT`, so the Host has no sync telemetry.
-- Rotating the Host during a song put the Guest about 200 ms off for about 4 s (emulator). The Host now keeps its video surface when it rotates, which should fix it; measure it again.
+- Rotating the Host during a song put the Guest about 200 ms off for about 4 s (emulator). The Host now keeps its video surface when it rotates: the Guest stayed within 25 ms on the emulator. Not measured on a phone.
 - "Add a song" covers part of the queue on small and landscape screens.
 - The "Who's singing?" sheet may be very short with the keyboard open (not tried).
 
