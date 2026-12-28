@@ -1,0 +1,57 @@
+# Kantropa architecture (M1)
+
+The design specs are kept outside this repository. This app implements `spec/android-first-mvp.md` and `spec/wifi-mode-mvp.md`, which builds on `media-playback-search.md`, `stream-resolver-and-room-rules.md` and `poc-results-and-changes.md`. Section references in code comments (§) point to those specs.
+
+```text
+ Guest phones (any browser)                    Host phone (this app)
+ ┌──────────────────────────┐   :8080 page + WebSocket /ws    ┌───────────────────────────────────────────┐
+ │ resources/guest          │◄───────────────────────────────►│ server/RoomServer  (Ktor CIO)             │
+ │  app.js   join, search,  │                                 │        │ ClientMsg / HostMsg (protocol/)  │
+ │           queue, overlay │   :8081 GET /media/{id}/video   │        ▼                                  │
+ │  sync.js  clock offset,  │◄────────────────────────────────│ room/Room  (main-thread actor)            │
+ │           drift follower │        (Range, room token)      │   ├─ domain/QueueManager, SearchRanking   │
+ │  <video muted>           │                                 │   ├─ media/InnerTube, SongFetcher, Cache  │──► YouTube (Host's mobile data)
+ └──────────────────────────┘                                 │   └─ playback/HostPlayer (ExoPlayer,      │
+                                                              │       MergingMediaSource) ──► BT speaker  │
+                                                              │ service/HostService (foreground, locks)   │
+                                                              │ ui/MainActivity (Compose)                 │
+                                                              └───────────────────────────────────────────┘
+```
+
+## Layers
+| Package | Role | Depends on |
+| :--- | :--- | :--- |
+| `domain` | Queue rules, validation, search ranking. Pure Kotlin, unit-tested, no Android types. | nothing |
+| `protocol` | WebSocket message types (kotlinx.serialization, `type` discriminator). The Guest page speaks the same JSON. | nothing |
+| `media` | InnerTube client, pair selection, downloads with the 403 escalation, per-song cache. Blocking I/O, called on `Dispatchers.IO`. | domain |
+| `playback` | `HostPlayer`: ExoPlayer with the two cached parts, `PLAY_AT` scheduling, start-delay learning. `HostClock` is the room clock. | Media3 |
+| `room` | `Room`: the application core. Owns the queue, preloading, playback orchestration and the Guest protocol. Talks to Guests only through the `GuestTransport` port. | domain, protocol, media, playback |
+| `server` | `RoomServer`: Ktor adapters for `GuestTransport` (WebSocket) and the media and page routes. | room, protocol |
+| `service` | `HostService`: owns `Room` + `RoomServer`, keeps them alive (foreground service, wake lock, Wi-Fi lock). `RoomRuntime` exposes the room to the UI. | room, server |
+| `ui` | Compose screens. `RoomScreen`: top bar, video (always visible), then now playing and the queue. `Panels`: search, invite, guests, settings and singer sheets, which open under the video. `Icons` and `Theme` match the Guest page. | room, service |
+
+## Network modes
+Router Wi-Fi first, the Host's hotspot as the fallback (`spec/wifi-mode-mvp.md`). `net/NetUtil` reads the Wi-Fi client address from `ConnectivityManager` and any hotspot address from the network interfaces, leaving out those Android reports as mobile data or VPN; `NetworkMonitor` (started by `HostService`) keeps `RoomRuntime.endpoints` current from a network callback plus a 3 s poll, and the QR code follows it. Media URLs sent to a Guest use the address that Guest used to open the page, so both modes work at once. There is no relay: on a network with client isolation, Guests can't reach the Host and the screen says to use the hotspot.
+
+## Threading
+`Room` runs on the main thread, so ExoPlayer, the queue and the protocol never race. The server hops to `Dispatchers.Main` for every message; downloads and search hop to `Dispatchers.IO` and come back.
+
+## Key flows
+- **Pass the mic:** every song, the first one included, starts with an 8 s countdown. When an item becomes current, `Room` sends `HANDOVER { queueItemId, title, singer, startsAtMs }` (Host time; no `startsAtMs` = on hold) and keeps downloading. When the countdown ends, or the Host taps **Start now**, the song loads as soon as it is `READY`, and `HANDOVER` without a body clears it. "Sing after the next song" swaps the current item with the next (`QueueManager.postponeCurrent`). `WELCOME` carries a running countdown for late joiners.
+- **Singer:** each item has a `singer`, by default the person who added it. `QUEUE_ADD.singer` or `QUEUE_SINGER` changes it (the Host, or the Guest who added the song).
+- **Undo:** `QUEUE_RESTORE` puts a removed song back where it was (`QueueManager.restore`, last 20 removals, same rights and cap as adding).
+- **"Next" cue:** no protocol. Host and Guests each show it when 20 s or less of the song is left and another song is waiting.
+- **Add → play:** `QUEUE_ADD` → `QueueManager.add` (cap, permissions, validation) → `QUEUE_UPDATED` → preloader downloads the window one item at a time (`DOWNLOADING` + progress → `READY`) → when the current item is `READY` and its countdown is over, `HostPlayer.load` → `TRACK_LOAD` to Guests → Host and Guests ready (or 3 s) → `PLAY_AT` (300 ms lead, plus `expectedStartDelayMs`) → `PLAYBACK_ANCHOR` with `start: true` on the Host's real start, then every 1 s and on every state change.
+- **End:** ExoPlayer `STATE_ENDED` → anchor `ENDED` → queue advances → countdown → next item starts when `READY`.
+- **Guest sync:** `sync.js` keeps a clock offset (5 pings, lowest RTT, every 30 s), computes the target from the latest anchor and `btOffsetMs`, and corrects: < 40 ms nothing, 40–500 ms speed ±5 %, > 500 ms jump; within 10 s of a start, jump at > 150 ms.
+
+## Downloaded songs
+Songs live only as long as the room. Each room downloads into its own folder in the app's private cache (`cache/songs/{random}`), which other apps and file managers can't open. `Room.close()` deletes it, and `KaraokeApp` deletes anything a crash or force stop left behind the next time the app's process starts. There is no export or share. Guests get the video part only (no sound), only for the song that's on, and only with the room token; the page also hides the browser's "Download video" menu. That stops ordinary saving, not a determined Guest: a browser has to receive a video to show it. A rooted Host phone, or a debug build over USB, can also read the folder while a room is open.
+
+## Guest page notes
+- Full screen enlarges the page's own stage, not the `<video>`: iPhone's native player would hide the "Next" cue and the countdown. In portrait the stage is rotated with CSS.
+- `qr.js` draws the invite QR code from `location.origin`, the address that already works on that Guest's Wi-Fi.
+- From 900 px wide, the queue is a panel under the video instead of a sheet.
+
+## Not yet (milestone 2+)
+`BY_LISTENER` order, input rate limits per guest beyond the socket limiter, remote resolver config, OS-reported Bluetooth latency, automatic isolation detection, offline mode, persistent favourites. See `spec/android-first-mvp.md` §7.

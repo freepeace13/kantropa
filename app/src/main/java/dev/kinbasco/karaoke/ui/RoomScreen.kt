@@ -1,0 +1,365 @@
+package dev.kinbasco.karaoke.ui
+
+import android.content.res.Configuration
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.ui.PlayerView
+import dev.kinbasco.karaoke.R
+import dev.kinbasco.karaoke.domain.ItemState
+import dev.kinbasco.karaoke.domain.QueueItem
+import dev.kinbasco.karaoke.net.NetUtil
+import dev.kinbasco.karaoke.playback.HostClock
+import dev.kinbasco.karaoke.room.Room
+import dev.kinbasco.karaoke.room.RoomUiState
+import dev.kinbasco.karaoke.service.RoomRuntime
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.ceil
+import kotlin.math.roundToInt
+
+/** "Next: …" shows for the last 20 s of a song (same on the Guest page, CUE_MS). */
+private const val CUE_MS = 20_000L
+
+/** What's open over the area under the video. Only one at a time. */
+enum class PanelKind { NONE, SEARCH, INVITE, GUESTS, SETTINGS, SINGER }
+
+@Composable
+fun StartScreen(onStart: () -> Unit) {
+    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp), verticalArrangement = Arrangement.Bottom) {
+        Image(painterResource(R.drawable.logo), "Kantropa", Modifier.widthIn(max = 280.dp).fillMaxWidth().aspectRatio(377f / 63f))
+        Spacer(Modifier.height(20.dp))
+        Text(fil("Isang speaker, buong tropa."), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "Connect to Wi-Fi (or turn on your hotspot) and to your Bluetooth speaker, then start a room. Guests scan a QR code, with nothing to install.",
+            style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(24.dp))
+        Button(onClick = onStart, modifier = Modifier.fillMaxWidth().height(56.dp)) { Text("Start a room", style = MaterialTheme.typography.titleMedium) }
+    }
+}
+
+@Composable
+fun RoomScreen(room: Room, onEnd: () -> Unit) {
+    val s by room.ui.collectAsStateWithLifecycle()
+    val endpoints by RoomRuntime.endpoints.collectAsStateWithLifecycle()
+    // A new room opens on the QR code, since nobody has joined yet.
+    var panel by rememberSaveable { mutableStateOf(if (s.members.isEmpty() && s.queue.isEmpty()) PanelKind.INVITE else PanelKind.NONE) }
+    var singerFor by rememberSaveable { mutableStateOf<String?>(null) }
+    var confirmEnd by rememberSaveable { mutableStateOf(false) }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    fun notify(text: String, action: String, onAction: () -> Unit) {
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            if (snackbar.showSnackbar(text, action, duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) onAction()
+        }
+    }
+    LaunchedEffect(s.message) {
+        s.message?.let { snackbar.showSnackbar(it); room.clearMessage() }
+    }
+
+    val topBar: @Composable () -> Unit = {
+        TopBar(s, endpoints, onOpen = { panel = it }, onEnd = { confirmEnd = true })
+    }
+    val lower: @Composable (Modifier) -> Unit = { modifier ->
+        Box(modifier) {
+            RoomContent(
+                room, s,
+                onSettings = { panel = PanelKind.SETTINGS },
+                onAdd = { panel = PanelKind.SEARCH },
+                onSinger = { singerFor = it; panel = PanelKind.SINGER },
+                onRemove = { item -> if (room.hostRemove(item.id)) notify("Removed ${item.title}", "Undo") { room.hostRestore(item.id) } },
+            )
+            val close = { panel = PanelKind.NONE }
+            when (panel) {
+                PanelKind.NONE -> s.handover?.let { HandoverCard(room, s, held = it.startsAtMs == null, Modifier.align(Alignment.BottomCenter)) }
+                PanelKind.SEARCH -> Panel("Add a song", close, fill = true) {
+                    SearchContent(s, onSearch = room::hostSearch) { r ->
+                        room.hostAdd(r)?.let { id -> notify("Added ${r.title}", "Set singer") { singerFor = id; panel = PanelKind.SINGER } }
+                    }
+                }
+                PanelKind.INVITE -> Panel("Invite guests", close) { InviteContent(endpoints) }
+                PanelKind.GUESTS -> Panel("In the room", close) { GuestsContent(s) }
+                PanelKind.SETTINGS -> Panel("Room settings", close) { SettingsContent(room, s) }
+                PanelKind.SINGER -> {
+                    val item = s.queue.firstOrNull { it.id == singerFor }
+                    if (item == null) LaunchedEffect(singerFor) { close() }
+                    else Panel("Who's singing?", close) { SingerContent(item, s) { room.hostSetSinger(item.id, it); close() } }
+                }
+            }
+            val lift = if (panel == PanelKind.NONE && s.handover == null) 84.dp else 8.dp // clear of "Add a song"
+            SnackbarHost(snackbar, Modifier.align(if (s.handover != null && panel == PanelKind.NONE) Alignment.TopCenter else Alignment.BottomCenter).padding(bottom = lift))
+        }
+    }
+
+    if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            topBar()
+            Row(Modifier.weight(1f)) {
+                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) { Stage(room, s) }
+                lower(Modifier.weight(1f).fillMaxHeight())
+            }
+        }
+    } else {
+        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            topBar()
+            Stage(room, s)
+            lower(Modifier.weight(1f).fillMaxWidth())
+        }
+    }
+
+    if (confirmEnd) {
+        AlertDialog(
+            onDismissRequest = { confirmEnd = false },
+            title = { Text("End the room?") },
+            text = { Text("The music stops and everyone is disconnected. The queue is cleared.") },
+            confirmButton = {
+                Button(
+                    onClick = { confirmEnd = false; onEnd() },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
+                ) { Text("End room") }
+            },
+            dismissButton = { TextButton(onClick = { confirmEnd = false }) { Text("Keep singing") } },
+        )
+    }
+}
+
+@Composable
+private fun TopBar(s: RoomUiState, endpoints: List<NetUtil.Endpoint>, onOpen: (PanelKind) -> Unit, onEnd: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Room ${s.roomCode}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            when (endpoints.firstOrNull()?.mode) {
+                NetUtil.Mode.WIFI -> Dim("On Wi-Fi")
+                NetUtil.Mode.HOTSPOT -> Dim("On your hotspot")
+                null -> Text("Not on Wi-Fi: guests can't join", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, maxLines = 1)
+            }
+        }
+        TextButton(onClick = { onOpen(PanelKind.GUESTS) }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)) {
+            Icon(AppIcons.People, "Guests")
+            Spacer(Modifier.width(6.dp))
+            Text("${s.members.size}")
+        }
+        TipIconButton(AppIcons.Qr, "Invite guests", { onOpen(PanelKind.INVITE) })
+        Box {
+            TipIconButton(AppIcons.More, "More options", { menu = true })
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text("Room settings") }, onClick = { menu = false; onOpen(PanelKind.SETTINGS) })
+                DropdownMenuItem(text = { Text("End room", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; onEnd() })
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------ video, "Next" cue and countdown
+
+/** Seconds until a [HostClock] time, updated while shown. Null while on hold. */
+@Composable
+private fun secondsUntil(startsAtMs: Double?): Int? {
+    if (startsAtMs == null) return null
+    fun left() = ceil((startsAtMs - HostClock.now()) / 1000).toInt()
+    var secs by remember(startsAtMs) { mutableIntStateOf(left()) }
+    LaunchedEffect(startsAtMs) { while (true) { secs = left(); delay(200) } }
+    return secs
+}
+
+private fun RoomUiState.current(): QueueItem? = queue.firstOrNull { it.id == currentId }
+private fun RoomUiState.upcoming(): List<QueueItem> = queue.filter { it.id != currentId && !it.state.finished }
+
+@Composable
+private fun Stage(room: Room, s: RoomUiState) {
+    val cur = s.current()
+    val next = s.upcoming().firstOrNull()
+    val left = s.durationMs - s.positionMs
+    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black)) {
+        AndroidView(
+            factory = { ctx -> PlayerView(ctx).apply { useController = false; player = room.player.exo } },
+            onRelease = { it.player = null },
+            modifier = Modifier.fillMaxSize(),
+        )
+        val h = s.handover
+        if (h != null && cur != null) {
+            val secs = secondsUntil(h.startsAtMs)
+            Cover {
+                Text("Pass the mic to ${cur.singer}", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(cur.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    when {
+                        secs == null -> "Waiting for you to start"
+                        secs > 0 -> "Starts in $secs"
+                        cur.state == ItemState.READY -> "Starting…"
+                        else -> "Preparing ${cur.progress}%"
+                    },
+                )
+            }
+        } else if (cur == null) {
+            Cover {
+                Text(fil("Walang gustong kumanta? Himala."), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                Text("Add a song to get going.")
+            }
+        } else if (next != null && s.durationMs > 0 && left in 1..CUE_MS) {
+            Surface(
+                color = Color(0xE80B0C12), contentColor = Color.White, shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.align(Alignment.TopStart).padding(12.dp).widthIn(max = 300.dp),
+            ) {
+                Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                    Text("Next: ${next.title}", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Singer: ${next.singer} · in ${(left + 999) / 1000}s", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Cover(content: @Composable () -> Unit) {
+    Surface(color = Color(0xF00B0C12), contentColor = Color.White, modifier = Modifier.fillMaxSize()) {
+        Column(
+            Modifier.padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+        ) { content() }
+    }
+}
+
+@Composable
+private fun HandoverCard(room: Room, s: RoomUiState, held: Boolean, modifier: Modifier) {
+    val cur = s.current() ?: return
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(20.dp), shadowElevation = 8.dp, modifier = modifier.fillMaxWidth().padding(12.dp)) {
+        Column(Modifier.padding(16.dp)) {
+            Text("Is ${cur.singer} ready?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = room::startNow, modifier = Modifier.weight(1f).height(48.dp)) { Text("Start now") }
+                FilledTonalButton(onClick = { if (held) room.resumeHandover() else room.holdHandover() }, modifier = Modifier.weight(1f).height(48.dp)) {
+                    Text(if (held) "Resume" else "Wait")
+                }
+            }
+            if (s.upcoming().isNotEmpty()) {
+                TextButton(onClick = room::singLater, modifier = Modifier.fillMaxWidth()) { Text("Not here? Sing after the next song") }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------ now playing and queue
+
+@Composable
+private fun RoomContent(
+    room: Room, s: RoomUiState, onSettings: () -> Unit, onAdd: () -> Unit, onSinger: (String) -> Unit, onRemove: (QueueItem) -> Unit,
+) {
+    val cur = s.current()
+    val playing = s.status == "PLAYING" || s.status == "BUFFERING"
+    Box(Modifier.fillMaxSize()) {
+        Column {
+            LinearProgressIndicator(
+                progress = { if (s.durationMs > 0 && s.status != "IDLE") (s.positionMs.toFloat() / s.durationMs).coerceIn(0f, 1f) else 0f },
+                modifier = Modifier.fillMaxWidth(), trackColor = MaterialTheme.colorScheme.surfaceContainerHighest, drawStopIndicator = {},
+            )
+            Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(cur?.title ?: "Nothing playing", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (cur != null) Dim("Singing: ${cur.singer}", Modifier.clickable(onClickLabel = "Change singer") { onSinger(cur.id) }, maxLines = 1)
+                }
+                if (s.status != "IDLE") Dim("${fmt(s.positionMs)} / ${fmt(s.durationMs)}")
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TipIconButton(AppIcons.Sound, "Sound sync and room settings", onSettings, look = ButtonLook.TONAL)
+                TipIconButton(
+                    if (playing) AppIcons.Pause else AppIcons.Play, if (playing) "Pause" else "Play",
+                    { room.control(if (playing) "PAUSE" else "PLAY") }, Modifier.size(60.dp), enabled = cur != null, look = ButtonLook.FILLED,
+                )
+                TipIconButton(AppIcons.Skip, "Skip song", { room.control("SKIP") }, enabled = cur != null, look = ButtonLook.TONAL)
+            }
+            HorizontalDivider()
+            QueueList(s, onSinger, onRemove)
+        }
+        ExtendedFloatingActionButton(
+            onClick = onAdd, icon = { Icon(AppIcons.Plus, null) }, text = { Text("Add a song", fontWeight = FontWeight.Bold) },
+            containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun QueueList(s: RoomUiState, onSinger: (String) -> Unit, onRemove: (QueueItem) -> Unit) {
+    val list = s.upcoming()
+    // When each song starts: what's left now, plus a countdown and a song length for every one before it.
+    var wait = if (s.status == "IDLE") s.current()?.durationMs ?: 0L else (s.durationMs - s.positionMs).coerceAtLeast(0)
+    val waits = list.map { q -> wait += Room.HANDOVER_MS; val w = wait; wait += q.durationMs; q.id to w }.toMap()
+    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 8.dp, bottom = 88.dp)) {
+        item(key = "title") {
+            Row(Modifier.padding(top = 12.dp, bottom = 4.dp)) {
+                Text("Up next", fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(6.dp))
+                Dim(if (list.isEmpty()) "" else if (list.size == 1) "1 song" else "${list.size} songs")
+            }
+        }
+        if (list.isEmpty()) item(key = "empty") { Dim("Nothing waiting. Tap Add a song.", Modifier.padding(vertical = 12.dp)) }
+        items(list, key = { it.id }) { q ->
+            // Never confirmed: the row goes when the queue changes, so Undo brings back a fresh one.
+            val swipe = rememberSwipeToDismissBoxState(confirmValueChange = { if (it == SwipeToDismissBoxValue.EndToStart) onRemove(q); false })
+            SwipeToDismissBox(
+                state = swipe,
+                enableDismissFromStartToEnd = false,
+                backgroundContent = {
+                    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.onError, RoundedCornerShape(12.dp)).padding(end = 16.dp), contentAlignment = Alignment.CenterEnd) {
+                        Icon(AppIcons.Bin, null, tint = MaterialTheme.colorScheme.error)
+                    }
+                },
+            ) {
+                val min = ((waits[q.id] ?: 0L) / 60_000.0).roundToInt()
+                val whenText = when {
+                    q.state == ItemState.DOWNLOADING -> "Preparing ${q.progress}%"
+                    min < 1 -> "in under a minute"
+                    else -> "in about $min min"
+                }
+                SongRow(
+                    q.title, "${q.singer} · $whenText",
+                    Modifier.background(MaterialTheme.colorScheme.surface).clickable(onClickLabel = "Change singer") { onSinger(q.id) },
+                ) { TipIconButton(AppIcons.Bin, "Remove", { onRemove(q) }) }
+            }
+        }
+    }
+}

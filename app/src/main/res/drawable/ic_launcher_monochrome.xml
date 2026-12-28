@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Kantropa mark for themed icons. Source: docs/brand/. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <group android:translateX="0" android:translateY="0">
+        <path android:fillColor="#FFFFFFFF" android:pathData="M46,31a8,8 0 0,1 16,0v19a8,8 0 0,1 -16,0zM29,41a5,5 0 0,1 10,0v12a5,5 0 0,1 -10,0zM69,41a5,5 0 0,1 10,0v12a5,5 0 0,1 -10,0z" />
+        <path android:strokeColor="#FFFFFFFF" android:strokeWidth="6" android:strokeLineCap="round" android:pathData="M34,65a20,13 0 0,0 40,0M54,78v5" />
+    </group>
+</vector>

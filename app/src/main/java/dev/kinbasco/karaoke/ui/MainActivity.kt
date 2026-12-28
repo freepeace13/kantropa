@@ -1,0 +1,39 @@
+package dev.kinbasco.karaoke.ui
+
+import android.Manifest
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.kinbasco.karaoke.service.HostService
+import dev.kinbasco.karaoke.service.RoomRuntime
+
+class MainActivity : ComponentActivity() {
+    private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (Build.VERSION.SDK_INT >= 33) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        setContent {
+            KaraokeTheme {
+                Surface(Modifier.fillMaxSize()) {
+                    val room by RoomRuntime.room.collectAsStateWithLifecycle()
+                    val r = room
+                    if (r == null) StartScreen { HostService.start(this) } else RoomScreen(r) { HostService.stop(this) }
+                }
+            }
+        }
+    }
+}

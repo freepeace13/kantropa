@@ -1,0 +1,57 @@
+# CLAUDE.md: Kantropa
+
+**Kantropa** (*kanta* + *tropa*): Android **Host** app for local-sync karaoke, milestone **M1 (walking skeleton)**. Guests join from a web browser served by this app. Read `docs/ARCHITECTURE.md` first.
+
+## Where the design lives
+The specs are in the claude.ai project "Local-sync Online Karaoke App", not in this repo. The ones this code implements are `spec/android-first-mvp.md`, `spec/branding.md` (name, voice, logo, colours) and `spec/wifi-mode-mvp.md` (router Wi-Fi is the primary network mode, the hotspot the fallback); § numbers in code comments refer to those specs. The PoC that proved the approach is `freepeace13/karaoke-poc`, a private repository (resolver probe, sync lab, `native-join/` join test). If a spec rule and the code disagree, say so; don't silently pick one.
+
+## State of the code
+**M1 is accepted as done** (2026-12-28). It builds with the versions in `gradle/libs.versions.toml` as they are, and the Ktor details that were in doubt work on Android, including `staticResources` serving the Guest page from the APK.
+
+**What was checked**
+- Emulator (API 36) and a TECNO KJ8 (Android 14) as Host, desktop Chrome as Guest: join, search, add, countdown, play, skip. Hold, sing later, undo, "Next" cue, landscape and the settings sheet on the emulator only.
+- Guest page against `tools/mock-host` in headless Chrome: also singer change, pause, full screen, invite QR.
+- Sync over home Wi-Fi with the phone: usually within 20 ms, up to 40 ms after a song start. `sync.js` leaves anything under 40 ms alone.
+- Network changes on the emulator with a room open: Wi-Fi to hotspot and back. The QR code follows within a few seconds. A song kept playing through hotspot to Wi-Fi; the other direction was tried with an empty queue.
+- Guest page on an iPhone (Brave): the layout with the keyboard open.
+
+**Not checked**
+- The Kantropa branding on Android: the new launcher and notification icons, the start screen logo and the new application ID were added without an Android build.
+- A Guest playing a song over a real hotspot's Wi-Fi. The emulator's hotspot was only tested with the Guest connected through `adb forward`; a second emulator could join and ping the Host, but crashed before it loaded the page.
+- The NetUtil rule for VPNs, landscape on a real phone, and changing the singer in the app.
+
+**Known leftovers**
+- YouTube sometimes answers 403 to the `VISIONOS` client; the retries recover.
+- The Guest never sends `DRIFT`, so the Host has no sync telemetry.
+- Rotating the Host during a song put the Guest about 200 ms off for about 4 s (emulator).
+- "Add a song" covers part of the queue on small and landscape screens.
+- The "Who's singing?" sheet may be very short with the keyboard open (not tried).
+
+## Commands
+- Build: `./gradlew assembleDebug` · install: `./gradlew installDebug` · tests: `./gradlew testDebugUnitTest`
+- Logs: `adb logcat -s Room RoomServer SongFetcher InnerTube NetUtil`
+- Hotspot without a phone: turn it on in the emulator's Settings (`adb shell am start -a android.settings.TETHER_SETTINGS`), then reach the room with `adb forward tcp:18080 tcp:8080` and `adb forward tcp:8081 tcp:8081` (Guest page: `http://127.0.0.1:18080/`)
+- Guest page without a phone: `node tools/mock-host/server.mjs --video <mp4>` → `http://localhost:8080/`
+
+## Brand
+- The name is **Kantropa**, with a capital K; the logo is lowercase. Logo files are in `docs/brand/`; the app and the Guest page use copies of the same shapes.
+- **Buttons, errors and network help stay in plain English.** Filipino lines are for low-stakes moments (empty queue, your turn), and never carry an instruction alone. Mark them with `fil()` in Compose or `lang="fil"` on the page.
+- Tease the situation, never the singer. Never use YouTube's name or logo in the branding.
+- `applicationId` is `dev.kinbasco.kantropa`. The Kotlin packages stay `dev.kinbasco.karaoke` on purpose. Never change the ID once an APK has been shared: phones would treat it as a different app.
+
+## Rules
+- **Keep `Room` single-threaded** (main thread). Network and disk work go to `Dispatchers.IO` and come back; don't touch the queue or ExoPlayer from other threads.
+- **`domain/` stays pure Kotlin** (no Android imports) and keeps its unit tests passing. Add tests when you change queue rules.
+- **Protocol changes go in both places:** `protocol/Messages.kt` and the Guest page (`resources/guest/app.js`, `sync.js`), plus `tools/mock-host/server.mjs`.
+- **The Guest page must work offline from the internet:** no CDN scripts, fonts or icons. Everything is bundled.
+- **The video stays visible** while sheets are open, on the Host and the Guest page. Don't replace `Panel` with `ModalBottomSheet`.
+- **Songs live only as long as the room:** they stay in the app's private cache and `Room.close()` deletes them. Don't keep songs between rooms or add a way to export them.
+- **Never re-encode media** and never commit downloaded songs, `build/` or `local.properties`.
+- **Don't loosen validation** (`domain/Validation.kt`): video IDs become cache folder names.
+- YouTube client profiles live in `media/InnerTube.kt` and must stay in sync with `karaoke-poc/probe/innertube.mjs`. If YouTube changes something, update both and say what changed.
+
+## M1 done when (accepted 2026-12-28)
+One Android Host and one browser Guest **on the same home Wi-Fi**: the Guest searches → adds a song → the song plays on the Host's speaker → the video plays in sync on the Guest. Then the same on the Host's hotspot (fallback). Also check that the QR code updates within a few seconds when the Host's Wi-Fi goes off and the hotspot comes on. The hotspot song was accepted without a run on real phones (see "Not checked").
+
+## Next (M2)
+Host-led start is partly in (`expectedStartDelayMs`, `start` anchor, early window in `sync.js`); M2 measures it on real phones. Then `BY_LISTENER` order, reconnect/late-join polish, and sync lab runs A, E and F on the real app.
