@@ -36,6 +36,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalAccessibilityManager
@@ -137,8 +138,13 @@ fun RoomScreen(room: Room, onEnd: () -> Unit) {
                 PanelKind.NONE -> if (card != null) HandoverCard(room, s, card, Modifier.align(Alignment.BottomCenter))
                 PanelKind.SEARCH -> Panel("Add a song", close, fill = true) {
                     SearchContent(s, onSearch = room::hostSearch) { r ->
-                        room.hostAdd(r)?.let { id -> // Sheets don't show in full screen, and the message can still be up when it opens.
-                        notify("Added ${r.title}", "Set singer") { full = false; singerFor = id; panel = PanelKind.SINGER } }
+                        room.hostAdd(r)?.let { id ->
+                            notify("Added ${r.title}", "Set singer") {
+                                full = false // the message can still be up in full screen, where sheets don't show
+                                singerFor = id
+                                panel = PanelKind.SINGER
+                            }
+                        }
                     }
                 }
                 PanelKind.INVITE -> Panel("Invite guests", close) { InviteContent(endpoints) }
@@ -304,9 +310,10 @@ private fun Stage(room: Room, s: RoomUiState, full: Boolean, onFull: (Boolean) -
     // With a screen reader it stays up, and Android's "Time to take action" setting can lengthen the moment.
     val exploring = touchExploration()
     val accessibility = LocalAccessibilityManager.current
-    LaunchedEffect(playing, full, taps, exploring) {
+    var focused by remember { mutableStateOf(false) } // by keyboard or D-pad: don't take it from under them
+    LaunchedEffect(playing, full, taps, exploring, focused) {
         justShown = true
-        if (playing && !exploring) {
+        if (playing && !exploring && !focused) {
             delay(accessibility?.calculateRecommendedTimeoutMillis(BUTTON_MS, containsIcons = true, containsControls = true) ?: BUTTON_MS)
             justShown = false
         }
@@ -361,7 +368,7 @@ private fun Stage(room: Room, s: RoomUiState, full: Boolean, onFull: (Boolean) -
                 }
             }
         }
-        if (!playing || justShown) Box(Modifier.align(if (full) Alignment.TopEnd else Alignment.BottomEnd).then(clear).padding(if (full) 12.dp else 4.dp)) {
+        if (!playing || justShown) Box(Modifier.align(if (full) Alignment.TopEnd else Alignment.BottomEnd).then(clear).padding(if (full) 12.dp else 4.dp).onFocusChanged { focused = it.hasFocus }) {
             CompositionLocalProvider(LocalContentColor provides Color.White) {
                 TipIconButton(
                     if (full) AppIcons.Close else AppIcons.Full, if (full) "Exit full screen" else "Full screen", { onFull(!full) },
