@@ -36,6 +36,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
@@ -327,10 +329,6 @@ private fun Stage(room: Room, s: RoomUiState, full: Boolean, onFull: (Boolean) -
             // Outside full screen the cutout is already padded for, so this adds nothing.
             modifier = Modifier.displayCutoutPadding().fillMaxSize(),
         )
-        // Only there while the button is hidden, so it's never a second, unnamed thing to focus beside it.
-        if (playing && !justShown) {
-            Box(Modifier.fillMaxSize().semantics { contentDescription = "Video" }.clickable(interactionSource = null, indication = null, onClickLabel = "Show the full screen button") { taps++ })
-        }
         val h = s.handover
         if (h != null && cur != null) {
             val secs = secondsUntil(h.startsAtMs)
@@ -368,11 +366,19 @@ private fun Stage(room: Room, s: RoomUiState, full: Boolean, onFull: (Boolean) -
                 }
             }
         }
+        // Only there while the button is hidden, so it's never a second, unnamed thing to focus beside it.
+        // Drawn over the "Next" cue, so a tap there counts too.
+        if (playing && !justShown) {
+            Box(Modifier.fillMaxSize().semantics { contentDescription = "Video" }.clickable(interactionSource = null, indication = null, onClickLabel = "Show the full screen button") { justShown = true; taps++ })
+        }
+        // Enter on "Video" removes that target, so hand its focus to the button. Does nothing after a touch.
+        val buttonFocus = remember { FocusRequester() }
+        LaunchedEffect(taps) { if (taps > 0) buttonFocus.requestFocus() }
         if (!playing || justShown) Box(Modifier.align(if (full) Alignment.TopEnd else Alignment.BottomEnd).then(clear).padding(if (full) 12.dp else 4.dp).onFocusChanged { focused = it.hasFocus }) {
             CompositionLocalProvider(LocalContentColor provides Color.White) {
                 TipIconButton(
                     if (full) AppIcons.Close else AppIcons.Full, if (full) "Exit full screen" else "Full screen", { onFull(!full) },
-                    Modifier.background(Color(0x990B0C12), CircleShape),
+                    Modifier.focusRequester(buttonFocus).background(Color(0x990B0C12), CircleShape),
                 )
             }
         }
