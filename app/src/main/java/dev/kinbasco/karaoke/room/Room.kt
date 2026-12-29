@@ -72,7 +72,10 @@ data class RoomUiState(
  * The application core: queue, preloading, playback orchestration and the Guest protocol.
  * Everything runs on the main thread (one actor); network and disk work hop to Dispatchers.IO.
  */
-class Room(context: Context, private val cache: MediaCache, private val config: ConfigStore) : HostPlayer.Events {
+class Room(
+    context: Context, private val cache: MediaCache, private val config: ConfigStore,
+    private val onSongFailed: (videoId: String, reason: String) -> Unit,
+) : HostPlayer.Events {
     companion object {
         const val TAG = "Room"
         const val MEDIA_PORT = 8081
@@ -324,6 +327,7 @@ class Room(context: Context, private val cache: MediaCache, private val config: 
                 }
                 ensureActive() // the room closed
                 val reason = result.exceptionOrNull()?.let { (it as? FetchException)?.reason ?: "NETWORK" }
+                if (reason != null) onSongFailed(item.videoId, reason)
                 if (refusals.onResult(item.videoId, reason))
                     _ui.update { it.copy(message = "YouTube songs aren't loading. Check for an app update after this room.") }
                 if (queue.get(item.id) == null) continue // removed meanwhile

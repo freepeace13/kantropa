@@ -58,9 +58,10 @@ class HostService : Service() {
         }
         startForegroundCompat()
         if (room == null) {
-            val config = (application as KaraokeApp).config
+            val app = application as KaraokeApp
+            val config = app.config
             config.checkIfOld()
-            val r = Room(this, MediaCache.forRoom(cacheDir), config)
+            val r = Room(this, MediaCache.forRoom(cacheDir), config, app::songFailed)
             val s = RoomServer(r)
             s.start()
             room = r
