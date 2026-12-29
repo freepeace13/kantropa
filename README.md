@@ -36,7 +36,7 @@ With **Kantropa** (*kanta*, song + *tropa*, your group of friends), nobody borro
 ## Install
 The host needs an Android 8+ phone. Guests need only a browser.
 
-1. On the host phone, download the `.apk` file from the [latest release](https://github.com/freepeace13/kantropa/releases/latest).
+1. On the host phone, open the [download page](https://freepeace13.github.io/kantropa/) and tap **Download for Android**. The file is also on the [latest release](https://github.com/freepeace13/kantropa/releases/latest).
 2. Open it, and allow your browser to install apps when Android asks.
 
 **To update,** install the newer APK over the old one. From v0.2.0, the start screen says when there's a newer version; v0.1.0 doesn't, so update it by hand. The app doesn't update itself. Each release comes with a `.sha256` file if you want to check the download.

@@ -22,17 +22,20 @@ The specs are in the claude.ai project "Local-sync Online Karaoke App", not in t
 - Sheets on the emulator (API 36), with a song playing: blur, closing by drag and by a tap outside, and search with the keyboard open on a 360x640 dp screen.
 - Full screen by turning the phone, on the emulator (API 36), with a song playing: sideways and upright, mixed with the button and Back, with a sheet open, and with auto-rotate off.
 
+- The signed `v0.2.0` release APK on the emulator, with a desktop Chrome Guest: update over v0.1.0, search, sync (42 ms off at most), turning the phone, sheets and the browser mid-song, all Host controls, a dropped Guest, an offline song, a song's natural end, and ending the room.
+- The published download page: its button gives the same `kantropa.apk` as the release.
+
 **Not checked**
 - Whether Smart mobile data can reach the YouTube settings on GitHub, and a new revision arriving from the real address. (Reading the same revision from there works, on the emulator.)
 - Full screen on the Host on a real phone.
 - The update notice with TalkBack, and installing a release APK over the previous version on a real phone.
 - About and Share with TalkBack, the filled-in mail and GitHub issue (the emulator has no accounts), opening mail or the browser during a song on a real phone, and scanning the share code on a second phone.
-- The download page and `kantropa.apk` as published: both need a release first.
 - A Guest playing a song over a real hotspot's Wi-Fi. The emulator's hotspot was only tested with the Guest connected through `adb forward`; a second emulator could join and ping the Host, but crashed before it loaded the page.
 - The side-by-side landscape layout on a tablet and in split screen, now that phones go to full screen instead.
 - The NetUtil rule for VPNs, landscape on a real phone, and changing the singer in the app.
 
 **Known leftovers**
+- Guests aren't told when the Host ends the room: the page says "Reconnecting…", then asks them to reload.
 - YouTube sometimes answers 403 to the `VISIONOS` client; the retries recover.
 - The Guest never sends `DRIFT`, so the Host has no sync telemetry.
 - Rotating the Host during a song put the Guest about 200 ms off for about 4 s (emulator). The Host now keeps its video surface when it rotates: the Guest stayed within 25 ms on the emulator. Not measured on a phone.
