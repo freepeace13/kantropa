@@ -91,19 +91,51 @@ class YouTubeConfigTest {
         assertEquals(AppVersion.parse("0.2.0"), AppVersion.ofBuild("0.2.0-debug"))
     }
 
-    @Test fun picksTheUpdateNotice() {
-        val app = YouTubeConfig.AppVersions(latest = "0.3.0", minimum = "0.2.0")
-        assertNull(UpdateNotice.of("0.3.0", app, null))
-        assertNull(UpdateNotice.of("0.3.0-debug", app, null))
-        assertNull(UpdateNotice.of("0.10.0", app, null))
-        assertEquals(UpdateNotice.Available("0.3.0"), UpdateNotice.of("0.2.0", app, null))
-        assertEquals(UpdateNotice.Needed, UpdateNotice.of("0.1.0", app, null))
+    // ------------------------------------------------------------ update notice
+
+    private val app = YouTubeConfig.AppVersions(latest = "0.3.0", minimum = "0.2.0")
+    private val tapped = 1_800_000_000_000L
+    private val week = 7 * 24 * 60 * 60_000L
+    private val available = UpdateNotice.Available("0.3.0")
+
+    /** The notice for a host who tapped Later on [version] at [at]. */
+    private fun after(version: String?, at: Long?, now: Long, installed: String = "0.2.0", app: YouTubeConfig.AppVersions = this.app) =
+        UpdateNotice.of(installed, app, laterVersion = version, laterAt = at, now = now)
+
+    private fun first(installed: String, app: YouTubeConfig.AppVersions = this.app) = after(null, null, tapped, installed, app)
+
+    @Test fun noNoticeForTheLatestVersionOrNewer() {
+        listOf("0.3.0", "0.3.0-debug", "0.10.0").forEach { assertNull(it, first(it)) }
     }
 
-    @Test fun notNowHoldsUntilTheNextVersion() {
-        val app = YouTubeConfig.AppVersions(latest = "0.3.0", minimum = "0.2.0")
-        assertNull(UpdateNotice.of("0.2.0", app, dismissed = "0.3.0"))
-        assertEquals(UpdateNotice.Available("0.4.0"), UpdateNotice.of("0.2.0", app.copy(latest = "0.4.0"), dismissed = "0.3.0"))
-        assertEquals(UpdateNotice.Needed, UpdateNotice.of("0.1.0", app, dismissed = "0.3.0"))
+    @Test fun offersANewerVersion() {
+        listOf("0.2.0", "0.2.0-debug").forEach { assertEquals(it, available, first(it)) }
+        assertEquals(UpdateNotice.Available("0.10.0"), first("0.9.0", app.copy(latest = "0.10.0")))
+    }
+
+    @Test fun laterHidesTheNoticeForSevenDays() {
+        assertNull(after("0.3.0", tapped, now = tapped))
+        assertNull(after("0.3.0", tapped, now = tapped + week - 1))
+        assertEquals(available, after("0.3.0", tapped, now = tapped + week))
+    }
+
+    @Test fun laterHidesOlderVersionsButNotNewerOnes() {
+        assertNull(after("0.4.0", tapped, now = tapped + 1))
+        assertEquals(UpdateNotice.Available("0.10.0"), after("0.9.0", tapped, now = tapped + 1, app = app.copy(latest = "0.10.0")))
+    }
+
+    @Test fun aClockMovedBackShowsTheNotice() {
+        assertEquals(available, after("0.3.0", tapped, now = tapped - 1))
+    }
+
+    @Test fun unreadableLaterShowsTheNotice() {
+        assertEquals(available, after("soon", tapped, now = tapped + 1))
+        assertEquals(available, after(null, tapped, now = tapped + 1))
+        assertEquals(available, after("0.3.0", null, now = tapped + 1))
+    }
+
+    @Test fun laterNeverHidesANeededUpdate() {
+        assertEquals(UpdateNotice.Needed, first("0.1.0"))
+        assertEquals(UpdateNotice.Needed, after("0.3.0", tapped, now = tapped + 1, installed = "0.1.0"))
     }
 }

@@ -38,4 +38,10 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    /** The app can stay in memory for days, so the check when its process starts isn't enough to notice a new version. */
+    override fun onStart() {
+        super.onStart()
+        if (RoomRuntime.room.value == null) (application as KaraokeApp).config.checkIfOld()
+    }
 }

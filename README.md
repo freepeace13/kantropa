@@ -70,7 +70,7 @@ The host downloads each song once and serves everything to guests over the local
 It's built with Kotlin, Jetpack Compose, Media3 ExoPlayer and an embedded Ktor server. The guest page is plain HTML, CSS and JavaScript, bundled in the app. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) covers the design, the sync method and the message flow.
 
 ### What the app downloads from GitHub
-Now and then, the host app checks [`config/youtube.json`](config/youtube.json) in this repository for newer YouTube settings: when it opens, when a room starts and when songs won't load. GitHub sees the phone's IP address, as with any download. The app sends no names, room or song information.
+Now and then, the host app checks [`config/youtube.json`](config/youtube.json) in this repository for newer YouTube settings: when you open it or come back to it, when a room starts and when songs won't load. GitHub sees the phone's IP address, as with any download. The app sends no names, room or song information.
 
 ## Development
 ### Build and run

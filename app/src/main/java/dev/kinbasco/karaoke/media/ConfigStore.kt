@@ -47,7 +47,7 @@ class ConfigStore(
     /** When the app starts. */
     fun check() { startCheck { true } }
 
-    /** When a room starts: only if GitHub hasn't answered in the last hour. */
+    /** When a room starts, or the app comes to the front with no room open: only if GitHub hasn't answered in the last hour. */
     fun checkIfOld() { startCheck { isOver(answeredAt, ROOM_CHECK_MS) } }
 
     /**

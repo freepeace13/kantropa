@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -61,6 +62,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.ui.PlayerView
 import dev.kinbasco.karaoke.R
@@ -117,32 +120,48 @@ fun StartScreen(config: YouTubeConfig, onStart: () -> Unit) {
     }
 }
 
-/** Tells the host about a newer version. "Not now" hides it until the next one. */
+/** Tells the host about a newer version. "Later" hides it for 7 days, or until the next version. */
 @Composable
 private fun UpdateCard(installed: String, app: YouTubeConfig.AppVersions) {
     val context = LocalContext.current
     val uri = LocalUriHandler.current
     val prefs = remember { context.getSharedPreferences("updates", Context.MODE_PRIVATE) }
-    var dismissed by remember { mutableStateOf(prefs.getString("notNow", null)) }
-    val notice = UpdateNotice.of(installed, app, dismissed) ?: return
+    var laterVersion by remember { mutableStateOf(prefs.getString("laterVersion", null)) }
+    var laterAt by remember { mutableStateOf(if (prefs.contains("laterAt")) prefs.getLong("laterAt", 0) else null) }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    // The app can stay in memory for days, so the 7 days are worked out again each time it comes to the front.
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { now = System.currentTimeMillis() }
+    val notice = UpdateNotice.of(installed, app, laterVersion, laterAt, now) ?: return
     Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().padding(start = 16.dp, top = 16.dp, end = 8.dp, bottom = 4.dp)) {
+        Column(Modifier.fillMaxWidth().padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 8.dp)) {
             Text(
                 when (notice) {
-                    is UpdateNotice.Available -> "Version ${notice.version} is available."
-                    UpdateNotice.Needed -> "Update needed. Songs may not load in this version."
+                    is UpdateNotice.Available -> "New version available. Want to update?"
+                    UpdateNotice.Needed -> "Update needed"
                 },
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
             )
-            Row(Modifier.align(Alignment.End)) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                when (notice) {
+                    is UpdateNotice.Available -> "Version ${notice.version}. Opens GitHub to download it."
+                    UpdateNotice.Needed -> "Songs may not load in this version. Opens GitHub to download the new one."
+                },
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            // Wraps, so large text can't push a button out of the card.
+            FlowRow(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                 if (notice is UpdateNotice.Available) TextButton(onClick = {
-                    prefs.edit().putString("notNow", notice.version).apply()
-                    dismissed = notice.version
-                }) { Text("Not now") }
-                TextButton(onClick = {
+                    now = System.currentTimeMillis() // or the saved time would be ahead of it, and the card would stay
+                    laterAt = now
+                    laterVersion = notice.version
+                    prefs.edit().putString("laterVersion", notice.version).putLong("laterAt", now).apply()
+                }) { Text("Later") }
+                FilledTonalButton(onClick = {
                     // Throws if the phone has no browser.
                     runCatching { uri.openUri(RELEASES) }.onFailure { Toast.makeText(context, "Couldn't open $RELEASES", Toast.LENGTH_LONG).show() }
-                }) { Text("Download") }
+                }) { Text("Update now") }
             }
         }
     }
