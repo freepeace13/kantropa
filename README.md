@@ -36,7 +36,7 @@ With **Kantropa** (*kanta*, song + *tropa*, your group of friends), nobody borro
 ## Install
 The host needs an Android 8+ phone. Guests need only a browser.
 
-1. On the host phone, open the [download page](https://freepeace13.github.io/kantropa/) and tap **Download for Android**. The files are also on the [latest release](https://github.com/freepeace13/kantropa/releases/latest).
+1. On the host phone, download the `.apk` file from the [latest release](https://github.com/freepeace13/kantropa/releases/latest).
 2. Open it, and allow your browser to install apps when Android asks.
 
 **To update,** install the newer APK over the old one. From v0.2.0, the start screen says when there's a newer version; v0.1.0 doesn't, so update it by hand. The app doesn't update itself. Each release comes with a `.sha256` file if you want to check the download.
@@ -70,7 +70,9 @@ The host downloads each song once and serves everything to guests over the local
 It's built with Kotlin, Jetpack Compose, Media3 ExoPlayer and an embedded Ktor server. The guest page is plain HTML, CSS and JavaScript, bundled in the app. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) covers the design, the sync method and the message flow.
 
 ### What the app downloads from GitHub
-Now and then, the host app checks [`config/youtube.json`](config/youtube.json) in this repository for newer YouTube settings: when you open it or come back to it, when a room starts, when you open **About** and when songs won't load. GitHub sees the phone's IP address, as with any download. The app sends no names, room or song information.
+Now and then, the host app checks [`config/youtube.json`](config/youtube.json) in this repository for newer YouTube settings: when you open it or come back to it, when a room starts, when you open **About** and when songs won't load. GitHub sees the phone's IP address, as with any download. These checks send no names, room or song information.
+
+**Send feedback** in About is separate: it opens your mail app or a public GitHub issue with debug info filled in, including the YouTube ID of the last song that failed to download. You can edit it before you send it, but GitHub receives it when the page opens.
 
 ## Development
 ### Build and run

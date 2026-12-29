@@ -50,6 +50,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.pm.PackageInfoCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.kinbasco.karaoke.KaraokeApp
 import dev.kinbasco.karaoke.domain.DebugReport
@@ -79,6 +81,8 @@ fun AboutContent(inRoom: Boolean) {
 
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     LaunchedEffect(Unit) { while (true) { delay(60_000); now = SystemClock.elapsedRealtime() } }
+    // Coming back from Android's Wi-Fi settings, or after hours away.
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { now = SystemClock.elapsedRealtime() }
     // Waiting from the start, so Update doesn't flash before the check begins.
     var asked by remember { mutableStateOf(false) }
     var gaveUp by remember { mutableStateOf(false) }
