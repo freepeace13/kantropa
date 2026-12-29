@@ -20,6 +20,7 @@ The specs are in the claude.ai project "Local-sync Online Karaoke App", not in t
 - Update notice (v0.2.0), on the emulator with a local server in GitHub's place: both cards, **Update now**, **Later** across a restart, its return after 7 days (with an edited saved time) and for a newer version, a clock moved back, a check on coming to the front (with a shortened hour) but not with a room open, offline, landscape and 200% text.
 - About, Share the app and feedback, on the emulator (API 36): both dialogs, both sheets with a song playing, `(latest)` after a real check, **Update** offline, an outdated build in and out of a room, a forced song failure that stayed after the room ended, no mail app, landscape and 200% text.
 - Sheets on the emulator (API 36), with a song playing: blur, closing by drag and by a tap outside, and search with the keyboard open on a 360x640 dp screen.
+- Full screen by turning the phone, on the emulator (API 36), with a song playing: sideways and upright, mixed with the button and Back, with a sheet open, and with auto-rotate off.
 
 **Not checked**
 - Whether Smart mobile data can reach the YouTube settings on GitHub, and a new revision arriving from the real address. (Reading the same revision from there works, on the emulator.)
@@ -28,6 +29,7 @@ The specs are in the claude.ai project "Local-sync Online Karaoke App", not in t
 - About and Share with TalkBack, the filled-in mail and GitHub issue (the emulator has no accounts), opening mail or the browser during a song on a real phone, and scanning the share code on a second phone.
 - The download page and `kantropa.apk` as published: both need a release first.
 - A Guest playing a song over a real hotspot's Wi-Fi. The emulator's hotspot was only tested with the Guest connected through `adb forward`; a second emulator could join and ping the Host, but crashed before it loaded the page.
+- The side-by-side landscape layout on a tablet and in split screen, now that phones go to full screen instead.
 - The NetUtil rule for VPNs, landscape on a real phone, and changing the singer in the app.
 
 **Known leftovers**

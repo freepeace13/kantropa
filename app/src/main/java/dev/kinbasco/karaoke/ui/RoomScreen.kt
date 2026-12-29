@@ -1,11 +1,9 @@
 package dev.kinbasco.karaoke.ui
 
 import android.content.Context
-import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -65,9 +63,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -192,7 +187,11 @@ fun RoomScreen(room: Room, onEnd: () -> Unit) {
     var panel by rememberSaveable { mutableStateOf(if (s.members.isEmpty() && s.queue.isEmpty()) PanelKind.INVITE else PanelKind.NONE) }
     var singerFor by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmEnd by rememberSaveable { mutableStateOf(false) }
-    var full by rememberSaveable { mutableStateOf(false) }
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val follows = followsRotation()
+    var hold by rememberSaveable { mutableStateOf(Hold.NONE) }
+    val full = isFullScreen(hold, landscape, follows)
+    fun setFull(on: Boolean) { hold = if (on) Hold.LANDSCAPE else if (follows) Hold.PORTRAIT else Hold.NONE }
     val snackbar = remember { SnackbarHostState() }
     // Held here so the queue keeps its place while full screen takes it out of the composition.
     val queueScroll = rememberLazyListState()
@@ -232,7 +231,7 @@ fun RoomScreen(room: Room, onEnd: () -> Unit) {
                     SearchContent(s, onSearch = room::hostSearch) { r ->
                         room.hostAdd(r)?.let { id ->
                             notify("Added ${r.title}", "Set singer") {
-                                full = false // the message can still be up in full screen, where sheets don't show
+                                setFull(false) // the message can still be up in full screen, where sheets don't show
                                 singerFor = id
                                 panel = PanelKind.SINGER
                             }
@@ -255,18 +254,21 @@ fun RoomScreen(room: Room, onEnd: () -> Unit) {
         }
     }
 
+    // Only on a phone does the screen follow it. On a tablet the hold lasts until the button or Back.
+    HoldOrientation(hold) { if (follows) hold = Hold.NONE }
     if (full) {
-        FullScreenWindow()
-        BackHandler { full = false }
+        HideSystemBars()
+        BackHandler { setFull(false) }
     }
     RoomLayout(
         full = full,
-        landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE,
+        landscape = landscape,
         topBar = topBar,
         stage = {
             Stage(
-                room, s, full, onFull = { on -> if (on) panel = PanelKind.NONE; full = on },
-                onTap = if (panel != PanelKind.NONE) ({ panel = PanelKind.NONE }) else null,
+                room, s, full, onFull = { on -> if (on) panel = PanelKind.NONE; setFull(on) },
+                // A sheet that was open when the phone was turned waits, and is back once it's upright.
+                onTap = if (panel != PanelKind.NONE && !full) ({ panel = PanelKind.NONE }) else null,
             ) {
                 if (full) SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = 8.dp))
             }
@@ -329,22 +331,6 @@ private fun RoomLayout(
             top.forEach { it.placeRelative(0, 0) }
             video.forEach { it.placeRelative(0, y) }
             under.forEach { if (landscape) it.placeRelative(stageW, y) else it.placeRelative(0, y + stageH) }
-        }
-    }
-}
-
-/** While shown: landscape, with the status and navigation bars hidden (a swipe from the edge shows them briefly). */
-@Composable
-private fun FullScreenWindow() {
-    val activity = LocalActivity.current ?: return
-    DisposableEffect(activity) {
-        val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-        bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        bars.hide(WindowInsetsCompat.Type.systemBars())
-        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        onDispose {
-            bars.show(WindowInsetsCompat.Type.systemBars())
-            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
 }

@@ -149,7 +149,7 @@ private class SheetDrag(private val scope: CoroutineScope, private val flingVelo
 @Composable
 fun BoxScope.Panel(title: String, onClose: () -> Unit, fill: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     BackHandler(onBack = onClose)
-    val cramped = WindowInsets.isImeVisible && LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val cramped = WindowInsets.isImeVisible && LocalConfiguration.current.run { orientation == Configuration.ORIENTATION_LANDSCAPE && screenHeightDp < 480 }
     val scope = rememberCoroutineScope()
     val close by rememberUpdatedState(onClose)
     val flingVelocity = with(LocalDensity.current) { 500.dp.toPx() }
@@ -172,7 +172,7 @@ fun BoxScope.Panel(title: String, onClose: () -> Unit, fill: Boolean = false, co
         Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = if (fill) 0.dp else 20.dp)) {
             // Shows that it can be dragged. The Close button does the same for screen readers.
             Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp).size(32.dp, 4.dp).background(MaterialTheme.colorScheme.outline, CircleShape))
-            // On its side with the keyboard up, a small phone has room for the text field or this, not both.
+            // In a low, wide window (split screen) with the keyboard up, there's room for the text field or this, not both.
             if (!cramped) Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 TipIconButton(AppIcons.Close, "Close", onClose)
