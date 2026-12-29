@@ -42,7 +42,7 @@ Installed copies (v0.2.0 and later) read `config/youtube.json` from `main`, so *
 
 1. Run the probe in `karaoke-poc` from a home or mobile connection to find values that work.
 2. Edit `config/youtube.json` and raise `revision` by one. Make the same change in `karaoke-poc/probe/innertube.mjs`.
-3. Open a pull request. CI checks the values and refuses a change without a higher `revision`.
+3. Open a pull request. CI checks the values and refuses a change without a higher `revision`. If another settings change merged meanwhile, update the branch and raise `revision` again: phones that have a revision ignore a second file with the same one.
 4. Play one song with a development build of that branch, then merge.
 
 **To undo a change,** publish the old values with a higher `revision`. Apps ignore a lower one.

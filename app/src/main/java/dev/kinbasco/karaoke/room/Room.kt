@@ -14,6 +14,7 @@ import dev.kinbasco.karaoke.media.ConfigStore
 import dev.kinbasco.karaoke.media.FetchException
 import dev.kinbasco.karaoke.media.InnerTube
 import dev.kinbasco.karaoke.media.MediaCache
+import dev.kinbasco.karaoke.media.RefusedException
 import dev.kinbasco.karaoke.media.SongFetcher
 import dev.kinbasco.karaoke.playback.HostClock
 import dev.kinbasco.karaoke.playback.HostPlayer
@@ -105,6 +106,7 @@ class Room(context: Context, private val cache: MediaCache, private val config: 
     private var handedOverId: String? = null // the current item, once its countdown is over
     private var preloadJob: Job? = null
     private val refusals = RefusalStreak()
+    private var hostSearches = 0
     private var searchRevision = 0 // the settings [searchCache] was filled with
     private val searchCache = object : LinkedHashMap<String, List<SearchResultItem>>(32, 0.75f, true) {
         override fun removeEldestEntry(e: MutableMap.MutableEntry<String, List<SearchResultItem>>?) = size > 20
@@ -179,7 +181,11 @@ class Room(context: Context, private val cache: MediaCache, private val config: 
 
     fun hostSearch(q: String) {
         _ui.update { it.copy(search = it.search.copy(query = q, loading = true, error = null)) }
-        search(q) { results, error -> _ui.update { it.copy(search = SearchUi(q, false, results, error)) } }
+        val mine = ++hostSearches
+        search(q) { results, error ->
+            // An older search can finish last, after waiting for new settings.
+            if (mine == hostSearches) _ui.update { it.copy(search = SearchUi(q, false, results, error)) }
+        }
     }
 
     /** Returns the new item's id, or null if it couldn't be added (the reason goes to [RoomUiState.message]). */
@@ -255,7 +261,9 @@ class Room(context: Context, private val cache: MediaCache, private val config: 
                 }
             }
             r.onSuccess { if (it.isNotEmpty()) searchCache[query.lowercase()] = it; done(it, null) }
-                .onFailure { Log.w(TAG, "search failed", it); done(emptyList(), "Search failed: ${it.message}") }
+                .onFailure { Log.w(TAG, "search failed", it)
+                    done(emptyList(), if (it is RefusedException) "YouTube didn't accept this search. Try again later." else "Search failed. Check the host phone's internet connection.")
+                }
         }
     }
 

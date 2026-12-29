@@ -22,6 +22,11 @@ class SongFailureTest {
         assertEquals(REFUSED, SongFailure.ofPlayability("LOGIN_REQUIRED", "Sign in to confirm you’re not a bot"))
         assertEquals(REFUSED, SongFailure.ofPlayability("MISSING", ""))
         assertEquals(UNAVAILABLE, SongFailure.ofPlayability("LOGIN_REQUIRED", "This is a private video"))
+        for (text in listOf(
+            "The following content is not available on this app. Watch on the latest version of YouTube.",
+            "YouTube is no longer supported in this application or device.",
+        )) assertEquals(REFUSED, SongFailure.ofPlayability("UNPLAYABLE", text))
+        assertEquals(UNAVAILABLE, SongFailure.ofPlayability("UNPLAYABLE", "The uploader has not made this video available in your country"))
         assertEquals(UNAVAILABLE, SongFailure.ofPlayability("ERROR", "Video unavailable"))
     }
 

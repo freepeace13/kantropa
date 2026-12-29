@@ -19,6 +19,16 @@ class SearchResultsTest {
         assertEquals(emptyList<RawVideo>(), read("""{"estimatedResults":"0","contents":{"list":[{"backgroundPromoRenderer":{}}]}}"""))
     }
 
+    @Test fun onlyOtherResultsIsAnEmptyList() {
+        for (item in listOf(""""channelRenderer":{}""", """"playlistRenderer":{}""", """"lockupViewModel":{"contentType":"LOCKUP_CONTENT_TYPE_PLAYLIST"}"""))
+            assertEquals(item, emptyList<RawVideo>(), read("""{"estimatedResults":"12","contents":{"list":[{$item}]}}"""))
+    }
+
+    @Test fun videosInANewBoxAreARefusal() {
+        val json = """{"estimatedResults":"12","contents":{"list":[{"channelRenderer":{}},{"lockupViewModel":{"contentType":"LOCKUP_CONTENT_TYPE_VIDEO"}}]}}"""
+        assertThrows(RefusedException::class.java) { read(json) }
+    }
+
     @Test fun anUnknownLayoutIsARefusal() {
         for (json in listOf("{}", """{"estimatedResults":"9","contents":{"list":[{"newRenderer":{"videoId":"UesYMJsMI9E"}}]}}"""))
             assertThrows(json, RefusedException::class.java) { read(json) }

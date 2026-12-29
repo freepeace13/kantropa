@@ -114,12 +114,18 @@ class InnerTube(private val gl: String = "PH", private val hl: String = "en") {
 
 data class RawVideo(val videoId: String, val title: String, val channel: String, val lengthText: String?, val badges: List<String>)
 
+/** Search results that aren't videos the app can queue. */
+private val OTHER_RESULTS = setOf("channelRenderer", "playlistRenderer", "radioRenderer", "reelItemRenderer", "shortsLockupViewModel")
+
 /**
- * The videos in a /search answer. Nothing found is an empty list only if YouTube says so (0 estimated results).
- * No videos otherwise means a layout the app doesn't know: [RefusedException].
+ * The videos in a /search answer. The list is empty if YouTube says it found nothing (0 estimated results) or
+ * found only channels, playlists or Shorts. Otherwise no videos means a layout the app doesn't know, such as
+ * videos in a new kind of box: [RefusedException].
  */
 internal fun searchResults(resp: JsonObject, limit: Int): List<RawVideo> {
     val out = mutableListOf<RawVideo>()
+    var others = false
+    var unreadVideos = false
     fun walk(e: JsonElement) {
         if (out.size >= limit) return
         when (e) {
@@ -134,14 +140,21 @@ internal fun searchResults(resp: JsonObject, limit: Int): List<RawVideo> {
                         lengthText = r["lengthText"]?.jsonObject?.get("simpleText")?.jsonPrimitive?.contentOrNull,
                         badges = r["badges"]?.jsonArray?.mapNotNull { it.jsonObject["metadataBadgeRenderer"]?.jsonObject?.get("label")?.jsonPrimitive?.contentOrNull } ?: emptyList(),
                     )
-                } else e.values.forEach(::walk)
+                } else {
+                    if (e.keys.any { it in OTHER_RESULTS }) others = true
+                    e["lockupViewModel"]?.jsonObject?.let { // the newer box for playlists, and maybe for videos one day
+                        if (it["contentType"]?.jsonPrimitive?.contentOrNull == "LOCKUP_CONTENT_TYPE_VIDEO") unreadVideos = true else others = true
+                    }
+                    e.values.forEach(::walk)
+                }
             }
             is JsonArray -> e.forEach(::walk)
             else -> {}
         }
     }
     walk(resp)
-    if (out.isEmpty() && resp["estimatedResults"]?.jsonPrimitive?.contentOrNull != "0") throw RefusedException("no videos in the search answer")
+    val nothingFound = resp["estimatedResults"]?.jsonPrimitive?.contentOrNull == "0"
+    if (out.isEmpty() && !nothingFound && (unreadVideos || !others)) throw RefusedException("no videos in the search answer")
     return out
 }
 
