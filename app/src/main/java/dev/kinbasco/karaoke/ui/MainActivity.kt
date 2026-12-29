@@ -15,6 +15,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.kinbasco.karaoke.KaraokeApp
 import dev.kinbasco.karaoke.service.HostService
 import dev.kinbasco.karaoke.service.RoomRuntime
 
@@ -31,7 +32,8 @@ class MainActivity : ComponentActivity() {
                 Surface(Modifier.fillMaxSize()) {
                     val room by RoomRuntime.room.collectAsStateWithLifecycle()
                     val r = room
-                    if (r == null) StartScreen { HostService.start(this) } else RoomScreen(r) { HostService.stop(this) }
+                    val config by (application as KaraokeApp).config.config.collectAsStateWithLifecycle()
+                    if (r == null) StartScreen(config) { HostService.start(this) } else RoomScreen(r) { HostService.stop(this) }
                 }
             }
         }

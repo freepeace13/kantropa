@@ -46,11 +46,17 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    // config/youtube.json is both the published file and the app's built-in copy.
+    sourceSets["main"].assets.srcDir(rootProject.file("config"))
+    testOptions { unitTests.isReturnDefaultValues = true } // android.util.Log does nothing in unit tests
     packaging {
         // Ktor and kotlinx ship duplicate metadata files.
         resources { excludes += setOf("META-INF/INDEX.LIST", "META-INF/io.netty.versions.properties", "META-INF/*.kotlin_module", "META-INF/DEPENDENCIES") }
     }
 }
+
+// A unit test validates the real config file, so a change to it must run the tests again.
+tasks.withType<Test>().configureEach { inputs.dir(rootProject.file("config")) }
 
 dependencies {
     implementation(libs.coroutines.android)

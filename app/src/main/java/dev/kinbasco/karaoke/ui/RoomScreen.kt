@@ -1,8 +1,10 @@
 package dev.kinbasco.karaoke.ui
 
+import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.view.accessibility.AccessibilityManager
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Image
@@ -29,8 +31,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -44,6 +48,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -61,6 +66,8 @@ import androidx.media3.ui.PlayerView
 import dev.kinbasco.karaoke.R
 import dev.kinbasco.karaoke.domain.ItemState
 import dev.kinbasco.karaoke.domain.QueueItem
+import dev.kinbasco.karaoke.domain.UpdateNotice
+import dev.kinbasco.karaoke.domain.YouTubeConfig
 import dev.kinbasco.karaoke.net.NetUtil
 import dev.kinbasco.karaoke.playback.HostClock
 import dev.kinbasco.karaoke.room.HandoverUi
@@ -78,23 +85,68 @@ private const val CUE_MS = 20_000L
 /** How long the full screen button stays up over a playing song. */
 private const val BUTTON_MS = 3_000L
 
+private const val RELEASES = "https://github.com/freepeace13/kantropa/releases/latest"
+
 /** What's open over the area under the video. Only one at a time. */
 enum class PanelKind { NONE, SEARCH, INVITE, GUESTS, SETTINGS, SINGER }
 
 @Composable
-fun StartScreen(onStart: () -> Unit) {
-    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp), verticalArrangement = Arrangement.Bottom) {
-        Image(painterResource(R.drawable.logo), "Kantropa", Modifier.widthIn(max = 280.dp).fillMaxWidth().aspectRatio(377f / 63f))
-        Spacer(Modifier.height(20.dp))
-        Text(fil("Isang speaker, buong tropa."), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(12.dp))
-        Text(
-            "Connect to Wi-Fi (or turn on your hotspot) and to your Bluetooth speaker, then start a room. Guests scan a QR code, with nothing to install.",
-            style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+fun StartScreen(config: YouTubeConfig, onStart: () -> Unit) {
+    val context = LocalContext.current
+    val installed = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
+    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp)) {
+        // Only this part scrolls, so the update notice can't push "Start a room" off a small or landscape screen.
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Bottom) {
+            UpdateCard(installed, config.app)
+            Image(painterResource(R.drawable.logo), "Kantropa", Modifier.widthIn(max = 280.dp).fillMaxWidth().aspectRatio(377f / 63f))
+            Spacer(Modifier.height(20.dp))
+            Text(fil("Isang speaker, buong tropa."), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "Connect to Wi-Fi (or turn on your hotspot) and to your Bluetooth speaker, then start a room. Guests scan a QR code, with nothing to install.",
+                style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Spacer(Modifier.height(24.dp))
         Button(onClick = onStart, modifier = Modifier.fillMaxWidth().height(56.dp)) { Text("Start a room", style = MaterialTheme.typography.titleMedium) }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "Version $installed · YouTube settings ${config.revision}",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
+}
+
+/** Tells the host about a newer version. "Not now" hides it until the next one. */
+@Composable
+private fun UpdateCard(installed: String, app: YouTubeConfig.AppVersions) {
+    val context = LocalContext.current
+    val uri = LocalUriHandler.current
+    val prefs = remember { context.getSharedPreferences("updates", Context.MODE_PRIVATE) }
+    var dismissed by remember { mutableStateOf(prefs.getString("notNow", null)) }
+    val notice = UpdateNotice.of(installed, app, dismissed) ?: return
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(start = 16.dp, top = 16.dp, end = 8.dp, bottom = 4.dp)) {
+            Text(
+                when (notice) {
+                    is UpdateNotice.Available -> "Version ${notice.version} is available."
+                    UpdateNotice.Needed -> "Update needed. Songs may not load in this version."
+                },
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Row(Modifier.align(Alignment.End)) {
+                if (notice is UpdateNotice.Available) TextButton(onClick = {
+                    prefs.edit().putString("notNow", notice.version).apply()
+                    dismissed = notice.version
+                }) { Text("Not now") }
+                TextButton(onClick = {
+                    // Throws if the phone has no browser.
+                    runCatching { uri.openUri(RELEASES) }.onFailure { Toast.makeText(context, "Couldn't open $RELEASES", Toast.LENGTH_LONG).show() }
+                }) { Text("Download") }
+            }
+        }
+    }
+    Spacer(Modifier.height(24.dp))
 }
 
 @Composable
