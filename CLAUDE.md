@@ -19,6 +19,7 @@ The specs are in the claude.ai project "Local-sync Online Karaoke App", not in t
 - YouTube settings from GitHub (v0.2.0), on the emulator with a local server in GitHub's place: a build with only broken clients played a song after one check, an invalid file changed nothing, offline gave `NETWORK`, and the three-failures message showed.
 - Update notice (v0.2.0), on the emulator with a local server in GitHub's place: both cards, **Update now**, **Later** across a restart, its return after 7 days (with an edited saved time) and for a newer version, a clock moved back, a check on coming to the front (with a shortened hour) but not with a room open, offline, landscape and 200% text.
 - About, Share the app and feedback, on the emulator (API 36): both dialogs, both sheets with a song playing, `(latest)` after a real check, **Update** offline, an outdated build in and out of a room, a forced song failure that stayed after the room ended, no mail app, landscape and 200% text.
+- Sheets on the emulator (API 36), with a song playing: blur, closing by drag and by a tap outside, and search with the keyboard open on a 360x640 dp screen.
 
 **Not checked**
 - Whether Smart mobile data can reach the YouTube settings on GitHub, and a new revision arriving from the real address. (Reading the same revision from there works, on the emulator.)
@@ -34,7 +35,6 @@ The specs are in the claude.ai project "Local-sync Online Karaoke App", not in t
 - The Guest never sends `DRIFT`, so the Host has no sync telemetry.
 - Rotating the Host during a song put the Guest about 200 ms off for about 4 s (emulator). The Host now keeps its video surface when it rotates: the Guest stayed within 25 ms on the emulator. Not measured on a phone.
 - "Add a song" covers part of the queue on small and landscape screens.
-- The "Who's singing?" sheet may be very short with the keyboard open (not tried).
 
 ## Commands
 - Build: `./gradlew assembleDebug` · install: `./gradlew installDebug` · tests: `./gradlew testDebugUnitTest`

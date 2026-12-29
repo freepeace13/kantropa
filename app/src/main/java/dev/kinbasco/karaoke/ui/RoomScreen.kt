@@ -8,25 +8,29 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -40,6 +44,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -50,6 +56,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -76,10 +83,10 @@ import dev.kinbasco.karaoke.room.HandoverUi
 import dev.kinbasco.karaoke.room.Room
 import dev.kinbasco.karaoke.room.RoomUiState
 import dev.kinbasco.karaoke.service.RoomRuntime
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** "Next: …" shows for the last 20 s of a song (same on the Guest page, CUE_MS). */
 private const val CUE_MS = 20_000L
@@ -115,11 +122,14 @@ fun StartScreen(config: YouTubeConfig, onStart: () -> Unit) {
         Spacer(Modifier.height(24.dp))
         Button(onClick = onStart, modifier = Modifier.fillMaxWidth().height(56.dp)) { Text("Start a room", style = MaterialTheme.typography.titleMedium) }
         Spacer(Modifier.height(4.dp))
-        // Wraps with large text.
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = { dialog = PanelKind.ABOUT }) { Text("Version $installed · About") }
-            TextButton(onClick = { dialog = PanelKind.SHARE }) { Text(SHARE_APP) }
-        }
+        TextButton(onClick = { dialog = PanelKind.SHARE }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(SHARE_APP) }
+        Spacer(Modifier.height(24.dp))
+        // Opens About, without saying so on screen.
+        Box(
+            Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp).clip(CircleShape)
+                .clickable(onClickLabel = "Open About", role = Role.Button) { dialog = PanelKind.ABOUT }.padding(horizontal = 16.dp),
+            contentAlignment = Alignment.Center,
+        ) { Text("Version $installed", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
     val close = { dialog = PanelKind.NONE }
     when (dialog) {
@@ -203,13 +213,16 @@ fun RoomScreen(room: Room, onEnd: () -> Unit) {
     }
     val lower: @Composable (Modifier) -> Unit = { modifier ->
         Box(modifier) {
-            RoomContent(
-                room, s, queueScroll,
-                onSettings = { panel = PanelKind.SETTINGS },
-                onAdd = { panel = PanelKind.SEARCH },
-                onSinger = { singerFor = it; panel = PanelKind.SINGER },
-                onRemove = { item -> if (room.hostRemove(item.id)) notify("Removed ${item.title}", "Undo") { room.hostRestore(item.id) } },
-            )
+            // Only what's under the video: the lyrics stay sharp.
+            Box(if (panel != PanelKind.NONE) Modifier.blur(10.dp) else Modifier) {
+                RoomContent(
+                    room, s, queueScroll,
+                    onSettings = { panel = PanelKind.SETTINGS },
+                    onAdd = { panel = PanelKind.SEARCH },
+                    onSinger = { singerFor = it; panel = PanelKind.SINGER },
+                    onRemove = { item -> if (room.hostRemove(item.id)) notify("Removed ${item.title}", "Undo") { room.hostRestore(item.id) } },
+                )
+            }
             val close = { panel = PanelKind.NONE }
             // Gone once it has no button left: committed, with no other song to sing first.
             val card = s.handover?.takeIf { !it.committed || s.upcoming().isNotEmpty() }
@@ -251,7 +264,10 @@ fun RoomScreen(room: Room, onEnd: () -> Unit) {
         landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE,
         topBar = topBar,
         stage = {
-            Stage(room, s, full, onFull = { on -> if (on) panel = PanelKind.NONE; full = on }) {
+            Stage(
+                room, s, full, onFull = { on -> if (on) panel = PanelKind.NONE; full = on },
+                onTap = if (panel != PanelKind.NONE) ({ panel = PanelKind.NONE }) else null,
+            ) {
                 if (full) SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = 8.dp))
             }
         },
@@ -274,17 +290,24 @@ fun RoomScreen(room: Room, onEnd: () -> Unit) {
     }
 }
 
+/** The video's height while the keyboard is up: [minLower] is kept for the sheet, as long as the video gets [minStage]. */
+internal fun stageHeight(ideal: Int, space: Int, minLower: Int, minStage: Int): Int =
+    minOf(ideal, maxOf(space - minLower, minStage)).coerceIn(0, space)
+
 /**
  * Top bar, video, and everything else: stacked in portrait, video beside the rest in landscape, only the video in
  * full screen. The video keeps its place in the composition in all three, so its surface survives the change and
  * the song plays on. Moving it between a Row and a Column would create a new surface.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RoomLayout(
     full: Boolean, landscape: Boolean, topBar: @Composable () -> Unit, stage: @Composable () -> Unit, lower: @Composable () -> Unit,
 ) {
+    // On a small phone the keyboard leaves almost nothing under the video. So the top bar goes and the video shrinks.
+    val keyboard = WindowInsets.isImeVisible && !full
     Layout(
-        contents = listOf({ if (!full) topBar() }, stage, { if (!full) lower() }),
+        contents = listOf({ if (!full && !keyboard) topBar() }, stage, { if (!full) lower() }),
         modifier = Modifier.fillMaxSize().then(if (full) Modifier.background(Color.Black) else Modifier.safeDrawingPadding()),
     ) { (topBars, stages, lowers), constraints ->
         val w = constraints.maxWidth
@@ -293,7 +316,12 @@ private fun RoomLayout(
         val y = top.maxOfOrNull { it.height } ?: 0
         val rest = (h - y).coerceAtLeast(0)
         val stageW = if (landscape && !full) w / 2 else w
-        val stageH = if (full) h else (stageW * 9 / 16).coerceAtMost(rest)
+        val ideal = (stageW * 9 / 16).coerceAtMost(rest)
+        val stageH = when {
+            full -> h
+            keyboard && !landscape -> stageHeight(ideal, rest, minLower = 200.dp.roundToPx(), minStage = 80.dp.roundToPx())
+            else -> ideal
+        }
         val video = stages.map { it.measure(Constraints.fixed(stageW, stageH)) }
         val lowerSize = if (landscape) Constraints.fixed(w - stageW, rest) else Constraints.fixed(w, rest - stageH)
         val under = lowers.map { it.measure(lowerSize) }
@@ -382,7 +410,11 @@ private fun touchExploration(): Boolean {
 }
 
 @Composable
-private fun Stage(room: Room, s: RoomUiState, full: Boolean, onFull: (Boolean) -> Unit, overlay: @Composable BoxScope.() -> Unit) {
+private fun Stage(
+    room: Room, s: RoomUiState, full: Boolean, onFull: (Boolean) -> Unit,
+    onTap: (() -> Unit)?, // closes the open sheet: the video is outside it
+    overlay: @Composable BoxScope.() -> Unit,
+) {
     val cur = s.current()
     val next = s.upcoming().firstOrNull()
     val left = s.durationMs - s.positionMs
@@ -449,7 +481,9 @@ private fun Stage(room: Room, s: RoomUiState, full: Boolean, onFull: (Boolean) -
         }
         // Only there while the button is hidden, so it's never a second, unnamed thing to focus beside it.
         // Drawn over the "Next" cue, so a tap there counts too.
-        if (playing && !justShown) {
+        if (onTap != null) {
+            Box(Modifier.fillMaxSize().semantics { contentDescription = "Video" }.clickable(interactionSource = null, indication = null, onClickLabel = "Close", onClick = onTap))
+        } else if (playing && !justShown) {
             Box(Modifier.fillMaxSize().semantics { contentDescription = "Video" }.clickable(interactionSource = null, indication = null, onClickLabel = "Show the full screen button") { justShown = true; taps++ })
         }
         // Enter on "Video" removes that target, so hand its focus to the button. Does nothing after a touch.

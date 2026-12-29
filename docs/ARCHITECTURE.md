@@ -28,7 +28,7 @@ The design specs are kept outside this repository. This app implements `spec/and
 | `room` | `Room`: the application core. Owns the queue, preloading, playback orchestration and the Guest protocol. Talks to Guests only through the `GuestTransport` port. | domain, protocol, media, playback |
 | `server` | `RoomServer`: Ktor adapters for `GuestTransport` (WebSocket) and the media and page routes. | room, protocol |
 | `service` | `HostService`: owns `Room` + `RoomServer`, keeps them alive (foreground service, wake lock, Wi-Fi lock). `RoomRuntime` exposes the room to the UI. | room, server |
-| `ui` | Compose screens. `RoomScreen`: top bar, video (always visible), then now playing and the queue. `Panels`: search, invite, guests, settings and singer sheets, which open under the video. `About`: version, debug info, feedback, licenses and the share code; a dialog on the start screen, a sheet in a room. `Icons` and `Theme` match the Guest page. | room, service |
+| `ui` | Compose screens. `RoomScreen`: top bar, video (always visible), then now playing and the queue. `Panels`: search, invite, guests, settings and singer sheets, which open under the video. `About`: version, debug info, feedback, licenses and the share code; a dialog on the start screen (tap the version), a sheet in a room. `Icons` and `Theme` match the Guest page. | room, service |
 
 ## Network modes
 Router Wi-Fi first, the Host's hotspot as the fallback (`spec/wifi-mode-mvp.md`). `net/NetUtil` reads the Wi-Fi client address from `ConnectivityManager` and any hotspot address from the network interfaces, leaving out those Android reports as mobile data or VPN; `NetworkMonitor` (started by `HostService`) keeps `RoomRuntime.endpoints` current from a network callback plus a 3 s poll, and the QR code follows it. Media URLs sent to a Guest use the address that Guest used to open the page, so both modes work at once. There is no relay: on a network with client isolation, Guests can't reach the Host and the screen says to use the hotspot.
@@ -63,6 +63,8 @@ Songs live only as long as the room. Each room downloads into its own folder in 
 
 ## Host screen notes
 `RoomLayout` places the top bar, the video and the rest for portrait, landscape and full screen. The activity handles configuration changes itself (`configChanges`: rotation and resizing, keyboards, dark mode, font and display size, language), so they don't recreate the player's surface. Full screen turns the phone to landscape, hides the system bars and enlarges the whole stage, so the "Next" cue and the countdown stay visible. The video is kept clear of the camera cutout, so lyrics aren't clipped. Until the countdown ends it also shows **Start now** and **Wait**. While a song plays, the full screen button hides after a few seconds, so it doesn't cover lyrics; a tap on the video brings it back. With a screen reader it stays up.
+
+Sheets (`Panel`) close with Back, the Close button, a drag down, or a tap outside, the video included. What's under the video is blurred behind them on Android 12 and newer, and only dimmed on older versions; the video never is. While the keyboard is up, the top bar goes and, in portrait, the video shrinks (`stageHeight`), so a small phone keeps room for the sheet and still shows the lyrics.
 
 ## Guest page notes
 - Full screen enlarges the page's own stage, not the `<video>`: iPhone's native player would hide the "Next" cue and the countdown. In portrait the stage is rotated with CSS.
