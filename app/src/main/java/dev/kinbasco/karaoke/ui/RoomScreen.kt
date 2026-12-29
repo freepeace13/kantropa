@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.view.accessibility.AccessibilityManager
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Image
@@ -88,15 +87,18 @@ private const val CUE_MS = 20_000L
 /** How long the full screen button stays up over a playing song. */
 private const val BUTTON_MS = 3_000L
 
-private const val RELEASES = "https://github.com/freepeace13/kantropa/releases/latest"
+private const val SHARE_APP = "Share the app"
+private const val SHARE_TITLE = "Get the Kantropa app"
+private const val ABOUT_TITLE = "About Kantropa"
 
 /** What's open over the area under the video. Only one at a time. */
-enum class PanelKind { NONE, SEARCH, INVITE, GUESTS, SETTINGS, SINGER }
+enum class PanelKind { NONE, SEARCH, INVITE, GUESTS, SETTINGS, SINGER, SHARE, ABOUT }
 
 @Composable
 fun StartScreen(config: YouTubeConfig, onStart: () -> Unit) {
     val context = LocalContext.current
     val installed = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
+    var dialog by rememberSaveable { mutableStateOf(PanelKind.NONE) }
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp)) {
         // Only this part scrolls, so the update notice can't push "Start a room" off a small or landscape screen.
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Bottom) {
@@ -112,11 +114,18 @@ fun StartScreen(config: YouTubeConfig, onStart: () -> Unit) {
         }
         Spacer(Modifier.height(24.dp))
         Button(onClick = onStart, modifier = Modifier.fillMaxWidth().height(56.dp)) { Text("Start a room", style = MaterialTheme.typography.titleMedium) }
-        Spacer(Modifier.height(12.dp))
-        Text(
-            "Version $installed · YouTube settings ${config.revision}",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Spacer(Modifier.height(4.dp))
+        // Wraps with large text.
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(onClick = { dialog = PanelKind.ABOUT }) { Text("Version $installed · About") }
+            TextButton(onClick = { dialog = PanelKind.SHARE }) { Text(SHARE_APP) }
+        }
+    }
+    val close = { dialog = PanelKind.NONE }
+    when (dialog) {
+        PanelKind.ABOUT -> InfoDialog(ABOUT_TITLE, close) { AboutContent(inRoom = false) }
+        PanelKind.SHARE -> InfoDialog(SHARE_TITLE, close) { ShareContent(inRoom = false) }
+        else -> Unit
     }
 }
 
@@ -158,10 +167,7 @@ private fun UpdateCard(installed: String, app: YouTubeConfig.AppVersions) {
                     laterVersion = notice.version
                     prefs.edit().putString("laterVersion", notice.version).putLong("laterAt", now).apply()
                 }) { Text("Later") }
-                FilledTonalButton(onClick = {
-                    // Throws if the phone has no browser.
-                    runCatching { uri.openUri(RELEASES) }.onFailure { Toast.makeText(context, "Couldn't open $RELEASES", Toast.LENGTH_LONG).show() }
-                }) { Text("Update now") }
+                FilledTonalButton(onClick = { openLink(context, uri, RELEASES) }) { Text("Update now") }
             }
         }
     }
@@ -223,6 +229,8 @@ fun RoomScreen(room: Room, onEnd: () -> Unit) {
                 PanelKind.INVITE -> Panel("Invite guests", close) { InviteContent(endpoints) }
                 PanelKind.GUESTS -> Panel("In the room", close) { GuestsContent(s) }
                 PanelKind.SETTINGS -> Panel("Room settings", close) { SettingsContent(room, s) }
+                PanelKind.SHARE -> Panel(SHARE_TITLE, close) { ShareContent(inRoom = true) }
+                PanelKind.ABOUT -> Panel(ABOUT_TITLE, close) { AboutContent(inRoom = true) }
                 PanelKind.SINGER -> {
                     val item = s.queue.firstOrNull { it.id == singerFor }
                     if (item == null) LaunchedEffect(singerFor) { close() }
@@ -335,6 +343,8 @@ private fun TopBar(s: RoomUiState, endpoints: List<NetUtil.Endpoint>, onOpen: (P
             TipIconButton(AppIcons.More, "More options", { menu = true })
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text("Room settings") }, onClick = { menu = false; onOpen(PanelKind.SETTINGS) })
+                DropdownMenuItem(text = { Text(SHARE_APP) }, onClick = { menu = false; onOpen(PanelKind.SHARE) })
+                DropdownMenuItem(text = { Text("About") }, onClick = { menu = false; onOpen(PanelKind.ABOUT) })
                 DropdownMenuItem(text = { Text("End room", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; onEnd() })
             }
         }
