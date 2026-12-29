@@ -207,6 +207,12 @@ fun RoomScreen(room: Room, onEnd: () -> Unit) {
         s.message?.let { snackbar.showSnackbar(it); room.clearMessage() }
     }
 
+    // Gone once it has no button left: committed, with no other song to sing first.
+    val card = s.handover?.takeIf { !it.committed || s.upcoming().isNotEmpty() }
+    val close = { panel = PanelKind.NONE }
+    var sheetGone by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(panel) { sheetGone = 0f }
+    val dragged = { gone: Float -> sheetGone = gone }
     val topBar: @Composable () -> Unit = {
         TopBar(s, endpoints, onOpen = { panel = it }, onEnd = { confirmEnd = true })
     }
@@ -222,12 +228,16 @@ fun RoomScreen(room: Room, onEnd: () -> Unit) {
                     onRemove = { item -> if (room.hostRemove(item.id)) notify("Removed ${item.title}", "Undo") { room.hostRestore(item.id) } },
                 )
             }
-            val close = { panel = PanelKind.NONE }
-            // Gone once it has no button left: committed, with no other song to sing first.
-            val card = s.handover?.takeIf { !it.committed || s.upcoming().isNotEmpty() }
+            if (panel != PanelKind.NONE) SheetScrim({ sheetGone }, close)
+            else if (card != null) HandoverCard(room, s, card, Modifier.align(Alignment.BottomCenter))
+        }
+    }
+    // Its own layer, because it can reach over the video. Messages are here too, to stay above it.
+    val sheet: @Composable () -> Unit = {
+        Box(Modifier.fillMaxSize()) {
             when (panel) {
-                PanelKind.NONE -> if (card != null) HandoverCard(room, s, card, Modifier.align(Alignment.BottomCenter))
-                PanelKind.SEARCH -> Panel("Add a song", close, fill = true) {
+                PanelKind.NONE -> Unit
+                PanelKind.SEARCH -> Panel("Add a song", close, fill = true, onDragged = dragged) {
                     SearchContent(s, onSearch = room::hostSearch) { r ->
                         room.hostAdd(r)?.let { id ->
                             notify("Added ${r.title}", "Set singer") {
@@ -238,15 +248,15 @@ fun RoomScreen(room: Room, onEnd: () -> Unit) {
                         }
                     }
                 }
-                PanelKind.INVITE -> Panel("Invite guests", close) { InviteContent(endpoints) }
-                PanelKind.GUESTS -> Panel("In the room", close) { GuestsContent(s) }
-                PanelKind.SETTINGS -> Panel("Room settings", close) { SettingsContent(room, s) }
-                PanelKind.SHARE -> Panel(SHARE_TITLE, close) { ShareContent(inRoom = true) }
-                PanelKind.ABOUT -> Panel(ABOUT_TITLE, close) { AboutContent(inRoom = true) }
+                PanelKind.INVITE -> Panel("Invite guests", close, onDragged = dragged) { InviteContent(endpoints) }
+                PanelKind.GUESTS -> Panel("In the room", close, onDragged = dragged) { GuestsContent(s) }
+                PanelKind.SETTINGS -> Panel("Room settings", close, onDragged = dragged) { SettingsContent(room, s) }
+                PanelKind.SHARE -> Panel(SHARE_TITLE, close, onDragged = dragged) { ShareContent(inRoom = true) }
+                PanelKind.ABOUT -> Panel(ABOUT_TITLE, close, onDragged = dragged) { AboutContent(inRoom = true) }
                 PanelKind.SINGER -> {
                     val item = s.queue.firstOrNull { it.id == singerFor }
                     if (item == null) LaunchedEffect(singerFor) { close() }
-                    else Panel("Who's singing?", close) { SingerContent(item, s) { room.hostSetSinger(item.id, it); close() } }
+                    else Panel("Who's singing?", close, onDragged = dragged) { SingerContent(item, s) { room.hostSetSinger(item.id, it); close() } }
                 }
             }
             val lift = if (panel == PanelKind.NONE && card == null) 84.dp else 8.dp // clear of "Add a song"
@@ -274,6 +284,8 @@ fun RoomScreen(room: Room, onEnd: () -> Unit) {
             }
         },
         lower = { lower(Modifier.fillMaxSize()) },
+        sheetOpen = panel != PanelKind.NONE,
+        sheet = sheet,
     )
 
     if (confirmEnd) {
@@ -296,6 +308,9 @@ fun RoomScreen(room: Room, onEnd: () -> Unit) {
 internal fun stageHeight(ideal: Int, space: Int, minLower: Int, minStage: Int): Int =
     minOf(ideal, maxOf(space - minLower, minStage)).coerceIn(0, space)
 
+/** How far a sheet can reach up over the video: the top half stays clear, for the lyrics. */
+internal fun sheetOverlap(stageHeight: Int, landscape: Boolean, keyboard: Boolean): Int = if (landscape || keyboard) 0 else stageHeight / 2
+
 /**
  * Top bar, video, and everything else: stacked in portrait, video beside the rest in landscape, only the video in
  * full screen. The video keeps its place in the composition in all three, so its surface survives the change and
@@ -305,13 +320,14 @@ internal fun stageHeight(ideal: Int, space: Int, minLower: Int, minStage: Int): 
 @Composable
 private fun RoomLayout(
     full: Boolean, landscape: Boolean, topBar: @Composable () -> Unit, stage: @Composable () -> Unit, lower: @Composable () -> Unit,
+    sheetOpen: Boolean, sheet: @Composable () -> Unit,
 ) {
     // On a small phone the keyboard leaves almost nothing under the video. So the top bar goes and the video shrinks.
     val keyboard = WindowInsets.isImeVisible && !full
     Layout(
-        contents = listOf({ if (!full && !keyboard) topBar() }, stage, { if (!full) lower() }),
+        contents = listOf({ if (!full && !keyboard) topBar() }, stage, { if (!full) lower() }, { if (!full) sheet() }),
         modifier = Modifier.fillMaxSize().then(if (full) Modifier.background(Color.Black) else Modifier.safeDrawingPadding()),
-    ) { (topBars, stages, lowers), constraints ->
+    ) { (topBars, stages, lowers, sheets), constraints ->
         val w = constraints.maxWidth
         val h = constraints.maxHeight
         val top = topBars.map { it.measure(Constraints(minWidth = w, maxWidth = w, maxHeight = h)) }
@@ -327,10 +343,13 @@ private fun RoomLayout(
         val video = stages.map { it.measure(Constraints.fixed(stageW, stageH)) }
         val lowerSize = if (landscape) Constraints.fixed(w - stageW, rest) else Constraints.fixed(w, rest - stageH)
         val under = lowers.map { it.measure(lowerSize) }
+        val overlap = if (sheetOpen) sheetOverlap(stageH, landscape, keyboard) else 0 // or messages would cover the video
+        val over = sheets.map { it.measure(Constraints.fixed(lowerSize.maxWidth, lowerSize.maxHeight + overlap)) }
         layout(w, h) {
             top.forEach { it.placeRelative(0, 0) }
             video.forEach { it.placeRelative(0, y) }
             under.forEach { if (landscape) it.placeRelative(stageW, y) else it.placeRelative(0, y + stageH) }
+            over.forEach { if (landscape) it.placeRelative(stageW, y) else it.placeRelative(0, y + stageH - overlap) }
         }
     }
 }

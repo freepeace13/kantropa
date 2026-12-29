@@ -10,7 +10,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -19,6 +18,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.offset
@@ -41,12 +41,14 @@ import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -141,25 +143,26 @@ private class SheetDrag(private val scope: CoroutineScope, private val flingVelo
 }
 
 /**
- * Bottom sheet inside the area under the video. Material's ModalBottomSheet opens in its own
- * window and dims the video, which must stay visible (media-playback-search §4.1).
- * Closes with Back, the button, a tap outside, or a drag down. [RoomScreen] blurs what's behind it.
+ * Bottom sheet that can slide over the lower half of the video. Material's ModalBottomSheet opens in its own
+ * window and dims the whole video, which must stay readable (media-playback-search §4.1).
+ * Closes with Back, the button, a tap outside ([SheetScrim] and the video), or a drag down.
+ * [onDragged]: how far down it is, from 0 (open) to 1 (gone).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun BoxScope.Panel(title: String, onClose: () -> Unit, fill: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+fun BoxScope.Panel(
+    title: String, onClose: () -> Unit, fill: Boolean = false, onDragged: (Float) -> Unit = {}, content: @Composable ColumnScope.() -> Unit,
+) {
     BackHandler(onBack = onClose)
     val cramped = WindowInsets.isImeVisible && LocalConfiguration.current.run { orientation == Configuration.ORIENTATION_LANDSCAPE && screenHeightDp < 480 }
     val scope = rememberCoroutineScope()
     val close by rememberUpdatedState(onClose)
     val flingVelocity = with(LocalDensity.current) { 500.dp.toPx() }
     val drag = remember(flingVelocity) { SheetDrag(scope, flingVelocity) { close() } }
-    Box(
-        Modifier.matchParentSize()
-            .graphicsLayer { alpha = if (drag.height > 0) 1f - (drag.offset.value / drag.height).coerceIn(0f, 1f) else 1f }
-            .background(Color.Black.copy(alpha = if (CAN_BLUR) 0.4f else 0.6f))
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = "Close", onClick = onClose),
-    )
+    val dragged by rememberUpdatedState(onDragged)
+    LaunchedEffect(drag) {
+        snapshotFlow { if (drag.height > 0) (drag.offset.value / drag.height).coerceIn(0f, 1f) else 0f }.collect { dragged(it) }
+    }
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
@@ -181,6 +184,14 @@ fun BoxScope.Panel(title: String, onClose: () -> Unit, fill: Boolean = false, co
         }
     }
 }
+
+/** Dims what's behind a [Panel] and closes it. [gone]: from 0 to 1, as the sheet is dragged away. */
+@Composable
+fun SheetScrim(gone: () -> Float, onClose: () -> Unit) = Box(
+    Modifier.fillMaxSize().graphicsLayer { alpha = 1f - gone() }
+        .background(Color.Black.copy(alpha = if (CAN_BLUR) 0.4f else 0.6f))
+        .clickable(interactionSource = null, indication = null, onClickLabel = "Close", onClick = onClose),
+)
 
 /** Android 12 and newer. Older versions ignore Modifier.blur, so sheets dim more there. */
 internal val CAN_BLUR = Build.VERSION.SDK_INT >= 31

@@ -24,4 +24,10 @@ class SheetRulesTest {
         assertFalse(dragCloses(offset = 200f, height = 400f, velocity = -900f, flingVelocity = 800f)) // thrown back up
         assertFalse(dragCloses(offset = 0f, height = 400f, velocity = 900f, flingVelocity = 800f)) // scrolling a list, not dragging
     }
+
+    @Test fun aSheetCoversAtMostHalfTheVideo() {
+        assertEquals(100, sheetOverlap(stageHeight = 200, landscape = false, keyboard = false))
+        assertEquals(0, sheetOverlap(stageHeight = 90, landscape = false, keyboard = true)) // it has shrunk already
+        assertEquals(0, sheetOverlap(stageHeight = 200, landscape = true, keyboard = false)) // they're side by side
+    }
 }

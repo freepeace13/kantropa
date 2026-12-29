@@ -58,7 +58,7 @@ The specs are in the claude.ai project "Local-sync Online Karaoke App", not in t
 - **`domain/` stays pure Kotlin** (no Android imports) and keeps its unit tests passing. Add tests when you change queue rules.
 - **Protocol changes go in both places:** `protocol/Messages.kt` and the Guest page (`resources/guest/app.js`, `sync.js`), plus `tools/mock-host/server.mjs`.
 - **The Guest page must work offline from the internet:** no CDN scripts, fonts or icons. Everything is bundled.
-- **The video stays visible** while sheets are open, on the Host and the Guest page. Don't replace `Panel` with `ModalBottomSheet`.
+- **The video stays visible** while sheets are open, on the Host and the Guest page. On the Host a sheet may cover its lower half, never more. Don't replace `Panel` with `ModalBottomSheet`.
 - **The Host's video keeps one place in the composition** (`RoomLayout`). Don't move `Stage` between layouts or drop `configChanges`: a new video surface interrupts the song.
 - **Songs live only as long as the room:** they stay in the app's private cache and `Room.close()` deletes them. Don't keep songs between rooms or add a way to export them.
 - **Never commit a signing key**, and never replace the release key: phones refuse an update signed with another one.
