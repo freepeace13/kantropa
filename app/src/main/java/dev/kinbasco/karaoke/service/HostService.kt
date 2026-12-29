@@ -12,6 +12,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import dev.kinbasco.karaoke.KaraokeApp
 import dev.kinbasco.karaoke.R
 import dev.kinbasco.karaoke.media.MediaCache
 import dev.kinbasco.karaoke.net.NetUtil
@@ -57,7 +58,9 @@ class HostService : Service() {
         }
         startForegroundCompat()
         if (room == null) {
-            val r = Room(this, MediaCache.forRoom(cacheDir))
+            val config = (application as KaraokeApp).config
+            config.checkIfOld()
+            val r = Room(this, MediaCache.forRoom(cacheDir), config)
             val s = RoomServer(r)
             s.start()
             room = r

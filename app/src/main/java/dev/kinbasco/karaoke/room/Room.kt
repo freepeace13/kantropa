@@ -7,11 +7,14 @@ import dev.kinbasco.karaoke.domain.AddResult
 import dev.kinbasco.karaoke.domain.ItemState
 import dev.kinbasco.karaoke.domain.QueueItem
 import dev.kinbasco.karaoke.domain.QueueManager
+import dev.kinbasco.karaoke.domain.RefusalStreak
 import dev.kinbasco.karaoke.domain.SearchRanking
 import dev.kinbasco.karaoke.domain.Validation
+import dev.kinbasco.karaoke.media.ConfigStore
 import dev.kinbasco.karaoke.media.FetchException
 import dev.kinbasco.karaoke.media.InnerTube
 import dev.kinbasco.karaoke.media.MediaCache
+import dev.kinbasco.karaoke.media.RefusedException
 import dev.kinbasco.karaoke.media.SongFetcher
 import dev.kinbasco.karaoke.playback.HostClock
 import dev.kinbasco.karaoke.playback.HostPlayer
@@ -22,6 +25,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -68,7 +72,7 @@ data class RoomUiState(
  * The application core: queue, preloading, playback orchestration and the Guest protocol.
  * Everything runs on the main thread (one actor); network and disk work hop to Dispatchers.IO.
  */
-class Room(context: Context, private val cache: MediaCache) : HostPlayer.Events {
+class Room(context: Context, private val cache: MediaCache, private val config: ConfigStore) : HostPlayer.Events {
     companion object {
         const val TAG = "Room"
         const val MEDIA_PORT = 8081
@@ -101,6 +105,9 @@ class Room(context: Context, private val cache: MediaCache) : HostPlayer.Events 
     private var sentHandover: HandoverDto? = null // what Guests were last told
     private var handedOverId: String? = null // the current item, once its countdown is over
     private var preloadJob: Job? = null
+    private val refusals = RefusalStreak()
+    private var hostSearches = 0
+    private var searchRevision = 0 // the settings [searchCache] was filled with
     private val searchCache = object : LinkedHashMap<String, List<SearchResultItem>>(32, 0.75f, true) {
         override fun removeEldestEntry(e: MutableMap.MutableEntry<String, List<SearchResultItem>>?) = size > 20
     }
@@ -174,7 +181,11 @@ class Room(context: Context, private val cache: MediaCache) : HostPlayer.Events 
 
     fun hostSearch(q: String) {
         _ui.update { it.copy(search = it.search.copy(query = q, loading = true, error = null)) }
-        search(q) { results, error -> _ui.update { it.copy(search = SearchUi(q, false, results, error)) } }
+        val mine = ++hostSearches
+        search(q) { results, error ->
+            // An older search can finish last, after waiting for new settings.
+            if (mine == hostSearches) _ui.update { it.copy(search = SearchUi(q, false, results, error)) }
+        }
     }
 
     /** Returns the new item's id, or null if it couldn't be added (the reason goes to [RoomUiState.message]). */
@@ -236,18 +247,23 @@ class Room(context: Context, private val cache: MediaCache) : HostPlayer.Events 
     private fun search(q: String, done: (List<SearchResultItem>, String?) -> Unit) {
         val query = Validation.cleanText(q, 100)
         if (query.isEmpty()) return done(emptyList(), null)
+        config.config.value.revision.let { if (it != searchRevision) { searchCache.clear(); searchRevision = it } }
         searchCache[query.lowercase()]?.let { return done(it, null) }
         scope.launch {
             val r = runCatching {
                 withContext(Dispatchers.IO) {
-                    val raw = innerTube.search("$query karaoke")
-                    SearchRanking.rank(raw.map { SearchRanking.Candidate(it.videoId, it.title, it.channel, it.lengthText, it.badges) })
-                        .take(15)
-                        .map { SearchResultItem(it.videoId, it.title, it.channel, it.durationMs, SearchRanking.thumbFor(it.videoId)) }
+                    config.retrying { c ->
+                        val raw = innerTube.search("$query karaoke", c)
+                        SearchRanking.rank(raw.map { SearchRanking.Candidate(it.videoId, it.title, it.channel, it.lengthText, it.badges) }, c.karaokeChannels)
+                            .take(15)
+                            .map { SearchResultItem(it.videoId, it.title, it.channel, it.durationMs, SearchRanking.thumbFor(it.videoId)) }
+                    }
                 }
             }
-            r.onSuccess { searchCache[query.lowercase()] = it; done(it, null) }
-                .onFailure { Log.w(TAG, "search failed", it); done(emptyList(), "Search failed: ${it.message}") }
+            r.onSuccess { if (it.isNotEmpty()) searchCache[query.lowercase()] = it; done(it, null) }
+                .onFailure { Log.w(TAG, "search failed", it)
+                    done(emptyList(), if (it is RefusedException) "YouTube didn't accept this search. Try again later." else "Search failed. Check the host phone's internet connection.")
+                }
         }
     }
 
@@ -291,26 +307,31 @@ class Room(context: Context, private val cache: MediaCache) : HostPlayer.Events 
                 var lastPush = 0L
                 val result = runCatching {
                     withContext(Dispatchers.IO) {
-                        fetcher.fetch(item.videoId) { p ->
-                            val now = System.currentTimeMillis()
-                            if (now - lastPush > 500 || p == 100) {
-                                lastPush = now
-                                scope.launch {
-                                    queue.update(item.id) { it.copy(progress = p) }
-                                    broadcast(QueueUpdated(queueDtos(), queue.currentId))
-                                    pushUi()
+                        config.retrying { c ->
+                            fetcher.fetch(item.videoId, c) { p ->
+                                val now = System.currentTimeMillis()
+                                if (now - lastPush > 500 || p == 100) {
+                                    lastPush = now
+                                    scope.launch {
+                                        queue.update(item.id) { it.copy(progress = p) }
+                                        broadcast(QueueUpdated(queueDtos(), queue.currentId))
+                                        pushUi()
+                                    }
                                 }
                             }
                         }
                     }
                 }
+                ensureActive() // the room closed
+                val reason = result.exceptionOrNull()?.let { (it as? FetchException)?.reason ?: "NETWORK" }
+                if (refusals.onResult(item.videoId, reason))
+                    _ui.update { it.copy(message = "YouTube songs aren't loading. Check for an app update after this room.") }
                 if (queue.get(item.id) == null) continue // removed meanwhile
                 result.onSuccess { setState(item.id, ItemState.READY) }
                     .onFailure { e ->
-                        val reason = (e as? FetchException)?.reason ?: "NETWORK"
                         Log.w(TAG, "fetch ${item.videoId} failed: $reason", e)
                         queue.update(item.id) { it.copy(state = ItemState.FAILED, failReason = reason) }
-                        members.values.filter { it.id == item.addedById }.forEach { send(it.sessionId, ItemFailed(item.id, reason, item.title)) }
+                        members.values.filter { it.id == item.addedById }.forEach { send(it.sessionId, ItemFailed(item.id, reason ?: "NETWORK", item.title)) }
                         if (item.id == queue.currentId) queue.advance()
                         broadcast(QueueUpdated(queueDtos(), queue.currentId))
                     }

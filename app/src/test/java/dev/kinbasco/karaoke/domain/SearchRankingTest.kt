@@ -23,7 +23,12 @@ class SearchRankingTest {
             c("plain", "Dancing Queen"),
             c("karaoke", "Dancing Queen (Karaoke Version)"),
             c("singking", "Dancing Queen (Karaoke Version)", channel = "Sing King"),
-        ))
+        ), channels = listOf("sing king"))
         assertEquals(listOf("singking", "karaoke", "plain", "cover"), out.map { it.videoId.trimEnd('_') })
+    }
+
+    @Test fun onlyListedChannelsRankHigher() {
+        val items = listOf(c("other", "Dancing Queen (Karaoke Version)"), c("singking", "Dancing Queen (Karaoke Version)", channel = "Sing King"))
+        assertEquals("other", SearchRanking.rank(items, emptyList()).first().videoId.trimEnd('_'))
     }
 }
