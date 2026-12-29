@@ -13,6 +13,7 @@ import java.io.File
 import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
 
 class ConfigStoreTest {
@@ -20,11 +21,14 @@ class ConfigStoreTest {
     private val real = File("../config/youtube.json").readText()
     private val saved by lazy { File(tmp.root, "youtube.json") }
     private var time = 0L
-    private var downloads = 0
+    @Volatile private var downloads = 0
     private var published: () -> String = { throw IOException("offline") }
 
     private fun file(revision: Int) = real.replace(Regex("\"revision\": [0-9]+"), "\"revision\": $revision")
-    private fun store(builtIn: Int = 5) = ConfigStore(file(builtIn), saved, { time }, { downloads++; published() })
+    private fun store(builtIn: Int = 5) = ConfigStore(file(builtIn), saved, { time }, waitMs = 300, download = { downloads++; published() })
+
+    /** Waits for the check that check() or checkIfOld() started. */
+    private suspend fun ConfigStore.settled() = running?.join()
     private val ConfigStore.revision get() = config.value.revision
     private fun refused() = FetchException(RESOLVE_ERROR, "403")
 
@@ -40,7 +44,7 @@ class ConfigStoreTest {
     @Test fun aNewerDownloadIsUsedAndSaved() = runBlocking {
         published = { file(6) }
         val s = store()
-        s.check()
+        s.check(); s.settled()
         assertEquals(6, s.revision)
         assertEquals(6, store().revision)
     }
@@ -50,7 +54,7 @@ class ConfigStoreTest {
         val bad = file(9).replace("\"VISIONOS\"", "\"vision os\"")
         for (p in listOf<() -> String>({ throw IOException("offline") }, { "<html>" }, { bad }, { file(4) }, { file(5) })) {
             published = p
-            s.check()
+            s.check(); s.settled()
             assertEquals(5, s.revision)
             assertFalse(saved.exists())
         }
@@ -58,15 +62,15 @@ class ConfigStoreTest {
 
     @Test fun aRoomChecksOnlyAfterAnHour() = runBlocking {
         val s = store()
-        s.check() // no answer, so it doesn't count
+        s.check(); s.settled() // no answer, so it doesn't count
         published = { file(5) }
-        s.checkIfOld()
+        s.checkIfOld(); s.settled()
         assertEquals(2, downloads)
         time = 60 * 60_000L
-        s.checkIfOld()
+        s.checkIfOld(); s.settled()
         assertEquals(2, downloads)
         time++
-        s.checkIfOld()
+        s.checkIfOld(); s.settled()
         assertEquals(3, downloads)
     }
 
@@ -81,7 +85,7 @@ class ConfigStoreTest {
     @Test fun retriesIfAFileArrivedMeanwhile() = runBlocking {
         published = { file(6) }
         val s = store()
-        val result = s.retrying { if (it.revision == 5) { s.check(); throw RefusedException("HTTP 400") } else "ok" }
+        val result = s.retrying { if (it.revision == 5) { s.check(); s.settled(); throw RefusedException("HTTP 400") } else "ok" }
         assertEquals("ok", result)
         assertEquals(1, downloads)
     }
@@ -96,6 +100,27 @@ class ConfigStoreTest {
         time = 10 * 60_000L + 1
         fail()
         assertEquals(2, downloads)
+    }
+
+    @Test(timeout = 5000) fun aStuckCheckHoldsNothingUpForLong() = runBlocking {
+        val release = CountDownLatch(1)
+        published = { release.await(); file(6) }
+        val s = store()
+        s.check()
+        repeat(2) { assertTrue(runCatching { s.retrying { throw refused() } }.exceptionOrNull() is FetchException) }
+        assertEquals("ok", s.retrying { "ok" })
+        assertEquals(1, downloads)
+        release.countDown()
+        s.settled()
+        assertEquals(6, s.revision) // late, but used from the next song
+    }
+
+    @Test(timeout = 5000) fun aFailedSongUsesTheCheckAlreadyRunning() = runBlocking {
+        published = { Thread.sleep(50); file(6) }
+        val s = store()
+        s.check()
+        assertEquals("ok", s.retrying { if (it.revision == 5) throw refused() else "ok" })
+        assertEquals(1, downloads)
     }
 
     @Test fun otherFailuresDontCheck() = runBlocking {
@@ -140,6 +165,13 @@ class ConfigStoreTest {
                 out.text("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n")
                 repeat(100) { out.text("x"); Thread.sleep(50) }
             }
+        }
+    }
+
+    @Test(timeout = 5000) fun givesUpOnASilentServer() {
+        ServerSocket(0, 5, InetAddress.getLoopbackAddress()).use { server -> // connects, then never says a word
+            for (scheme in listOf("http", "https"))
+                assertThrows(scheme, IOException::class.java) { ConfigStore.httpGet("$scheme://127.0.0.1:${server.localPort}/", 300) }
         }
     }
 }

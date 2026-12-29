@@ -104,40 +104,50 @@ class InnerTube(private val gl: String = "PH", private val hl: String = "en") {
             put("query", query)
         }
         val resp = post("/youtubei/v1/search?prettyPrint=false", body, mapOf("User-Agent" to MAC_SAFARI_UA))
-        val out = mutableListOf<RawVideo>()
-        fun walk(e: JsonElement) {
-            if (out.size >= limit) return
-            when (e) {
-                is JsonObject -> {
-                    val r = e["videoRenderer"]?.jsonObject
-                    if (r != null) {
-                        val id = r["videoId"]?.jsonPrimitive?.contentOrNull ?: return
-                        out += RawVideo(
-                            videoId = id,
-                            title = r["title"].runsText(),
-                            channel = r["ownerText"].runsText(),
-                            lengthText = r["lengthText"]?.jsonObject?.get("simpleText")?.jsonPrimitive?.contentOrNull,
-                            badges = r["badges"]?.jsonArray?.mapNotNull { it.jsonObject["metadataBadgeRenderer"]?.jsonObject?.get("label")?.jsonPrimitive?.contentOrNull } ?: emptyList(),
-                        )
-                    } else e.values.forEach(::walk)
-                }
-                is JsonArray -> e.forEach(::walk)
-                else -> {}
-            }
-        }
-        readable("search") { walk(resp) }
+        val out = readable("search") { searchResults(resp, limit) }
         Log.i(TAG, "search \"$query\": ${out.size} results")
         return out
     }
-
-    private fun JsonElement?.runsText(): String =
-        this?.jsonObject?.get("runs")?.jsonArray?.firstOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull
-            ?: this?.jsonObject?.get("simpleText")?.jsonPrimitive?.contentOrNull ?: ""
 
     companion object { const val TAG = "InnerTube" }
 }
 
 data class RawVideo(val videoId: String, val title: String, val channel: String, val lengthText: String?, val badges: List<String>)
+
+/**
+ * The videos in a /search answer. Nothing found is an empty list only if YouTube says so (0 estimated results).
+ * No videos otherwise means a layout the app doesn't know: [RefusedException].
+ */
+internal fun searchResults(resp: JsonObject, limit: Int): List<RawVideo> {
+    val out = mutableListOf<RawVideo>()
+    fun walk(e: JsonElement) {
+        if (out.size >= limit) return
+        when (e) {
+            is JsonObject -> {
+                val r = e["videoRenderer"]?.jsonObject
+                if (r != null) {
+                    val id = r["videoId"]?.jsonPrimitive?.contentOrNull ?: return
+                    out += RawVideo(
+                        videoId = id,
+                        title = r["title"].runsText(),
+                        channel = r["ownerText"].runsText(),
+                        lengthText = r["lengthText"]?.jsonObject?.get("simpleText")?.jsonPrimitive?.contentOrNull,
+                        badges = r["badges"]?.jsonArray?.mapNotNull { it.jsonObject["metadataBadgeRenderer"]?.jsonObject?.get("label")?.jsonPrimitive?.contentOrNull } ?: emptyList(),
+                    )
+                } else e.values.forEach(::walk)
+            }
+            is JsonArray -> e.forEach(::walk)
+            else -> {}
+        }
+    }
+    walk(resp)
+    if (out.isEmpty() && resp["estimatedResults"]?.jsonPrimitive?.contentOrNull != "0") throw RefusedException("no videos in the search answer")
+    return out
+}
+
+private fun JsonElement?.runsText(): String =
+    this?.jsonObject?.get("runs")?.jsonArray?.firstOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull
+        ?: this?.jsonObject?.get("simpleText")?.jsonPrimitive?.contentOrNull ?: ""
 
 /** A stream URL chosen from a /player response. */
 data class StreamFmt(val itag: Int, val url: String, val contentLength: Long, val height: Int)

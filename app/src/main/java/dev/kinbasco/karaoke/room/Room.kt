@@ -254,7 +254,7 @@ class Room(context: Context, private val cache: MediaCache, private val config: 
                     }
                 }
             }
-            r.onSuccess { searchCache[query.lowercase()] = it; done(it, null) }
+            r.onSuccess { if (it.isNotEmpty()) searchCache[query.lowercase()] = it; done(it, null) }
                 .onFailure { Log.w(TAG, "search failed", it); done(emptyList(), "Search failed: ${it.message}") }
         }
     }

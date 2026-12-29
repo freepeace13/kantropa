@@ -4,16 +4,9 @@ import android.app.Application
 import android.os.SystemClock
 import dev.kinbasco.karaoke.media.ConfigStore
 import dev.kinbasco.karaoke.media.MediaCache
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import java.io.File
 
 class KaraokeApp : Application() {
-    /** For work that outlives a screen or a room. */
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-
     /** The YouTube settings, shared by the start screen and every room. */
     val config by lazy {
         ConfigStore(
@@ -27,6 +20,6 @@ class KaraokeApp : Application() {
         super.onCreate()
         // The process has just started, so no room is open yet.
         MediaCache.deleteLeftovers(cacheDir)
-        scope.launch { config.check() }
+        config.check()
     }
 }

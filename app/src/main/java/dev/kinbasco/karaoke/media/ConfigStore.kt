@@ -3,12 +3,14 @@ package dev.kinbasco.karaoke.media
 import android.util.Log
 import dev.kinbasco.karaoke.domain.RESOLVE_ERROR
 import dev.kinbasco.karaoke.domain.YouTubeConfig
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -28,24 +30,29 @@ class ConfigStore(
     builtIn: String,
     private val savedFile: File,
     private val now: () -> Long,
+    private val waitMs: Long = 6000,
     private val download: () -> String = { httpGet(ADDRESS) },
 ) {
     private val _config = MutableStateFlow(newest(YouTubeConfig.parse(builtIn), readSaved()))
     val config: StateFlow<YouTubeConfig> = _config
 
-    private val lock = Mutex() // one check at a time; guards the two times below
-    private var answeredAt: Long? = null
+    /** Checks run here, not in the caller: a blocked connection can't be cancelled, only left behind. */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lock = Any() // guards [running] and [failureCheckAt]; never held during a check
+    internal var running: Job? = null
+        private set
     private var failureCheckAt: Long? = null
+    @Volatile private var answeredAt: Long? = null
 
     /** When the app starts. */
-    suspend fun check() = lock.withLock { update() }
+    fun check() { startCheck { true } }
 
     /** When a room starts: only if GitHub hasn't answered in the last hour. */
-    suspend fun checkIfOld() = lock.withLock { if (isOver(answeredAt, ROOM_CHECK_MS)) update() }
+    fun checkIfOld() { startCheck { isOver(answeredAt, ROOM_CHECK_MS) } }
 
     /**
      * Runs [block] with the current settings. If YouTube refuses, checks for a newer file, and runs it once more
-     * if one arrives or arrived meanwhile.
+     * if one arrives or arrived meanwhile. Waits [waitMs] at most; a later file is for the next song or search.
      */
     suspend fun <T> retrying(block: suspend (YouTubeConfig) -> T): T {
         val used = config.value
@@ -53,11 +60,9 @@ class ConfigStore(
             return block(used)
         } catch (e: IOException) {
             if (!e.isRefusal()) throw e
-            lock.withLock {
-                if (config.value.revision == used.revision && isOver(failureCheckAt, FAILURE_CHECK_MS)) {
-                    failureCheckAt = now()
-                    update()
-                }
+            if (config.value.revision == used.revision) {
+                val check = startCheck { isOver(failureCheckAt, FAILURE_CHECK_MS).also { if (it) failureCheckAt = now() } }
+                withTimeoutOrNull(waitMs) { check?.join() }
             }
             val newer = config.value
             if (newer.revision == used.revision) throw e
@@ -68,7 +73,12 @@ class ConfigStore(
 
     private fun isOver(since: Long?, ms: Long) = since == null || now() - since > ms
 
-    private suspend fun update() = withContext(Dispatchers.IO) {
+    /** The check that is already running, or a new one if it's [due], or null. */
+    private fun startCheck(due: () -> Boolean): Job? = synchronized(lock) {
+        running?.takeIf { it.isActive } ?: if (due()) scope.launch { update() }.also { running = it } else null
+    }
+
+    private fun update() {
         try {
             val text = download()
             answeredAt = now()
@@ -117,7 +127,10 @@ class ConfigStore(
         private const val FAILURE_CHECK_MS = 10 * 60_000L
         internal const val MAX_BYTES = 64 * 1024
 
-        /** [timeoutMs] is for the whole answer, not each read. Doesn't follow redirects to other addresses. */
+        /**
+         * Doesn't follow redirects to other addresses. [timeoutMs] limits the answer, but connecting can take longer:
+         * it counts for each IP address tried, and DNS has its own limit. So nothing may wait for this without a timeout.
+         */
         internal fun httpGet(address: String, timeoutMs: Int = 6000): String {
             val deadline = System.nanoTime() + timeoutMs * 1_000_000L
             fun left() = ((deadline - System.nanoTime()) / 1_000_000).toInt().also { if (it <= 0) throw SocketTimeoutException("too slow") }
@@ -127,6 +140,7 @@ class ConfigStore(
                 c.useCaches = false
                 c.setRequestProperty("User-Agent", "Kantropa") // the default one names the phone's model
                 c.connectTimeout = timeoutMs
+                c.readTimeout = timeoutMs // before connecting: it also limits the TLS handshake
                 c.connect()
                 c.readTimeout = left()
                 if (c.responseCode != 200) throw IOException("HTTP ${c.responseCode}")
