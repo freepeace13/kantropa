@@ -21,14 +21,14 @@ The design specs are kept outside this repository. This app implements `spec/and
 ## Layers
 | Package | Role | Depends on |
 | :--- | :--- | :--- |
-| `domain` | Queue rules, validation, search ranking, YouTube settings and their validation, failure reasons, update notice. Pure Kotlin, unit-tested, no Android types. | nothing |
+| `domain` | Queue rules, validation, search ranking, YouTube settings and their validation, failure reasons, update notice, and what About says (`DebugReport`). Pure Kotlin, unit-tested, no Android types. | nothing |
 | `protocol` | WebSocket message types (kotlinx.serialization, `type` discriminator). The Guest page speaks the same JSON. | nothing |
 | `media` | `ConfigStore` (YouTube settings), InnerTube client, pair selection, downloads with the 403 escalation, per-song cache. Blocking I/O, called on `Dispatchers.IO`. | domain |
 | `playback` | `HostPlayer`: ExoPlayer with the two cached parts, `PLAY_AT` scheduling, start-delay learning. `HostClock` is the room clock. | Media3 |
 | `room` | `Room`: the application core. Owns the queue, preloading, playback orchestration and the Guest protocol. Talks to Guests only through the `GuestTransport` port. | domain, protocol, media, playback |
 | `server` | `RoomServer`: Ktor adapters for `GuestTransport` (WebSocket) and the media and page routes. | room, protocol |
 | `service` | `HostService`: owns `Room` + `RoomServer`, keeps them alive (foreground service, wake lock, Wi-Fi lock). `RoomRuntime` exposes the room to the UI. | room, server |
-| `ui` | Compose screens. `RoomScreen`: top bar, video (always visible), then now playing and the queue. `Panels`: search, invite, guests, settings and singer sheets, which open under the video. `Icons` and `Theme` match the Guest page. | room, service |
+| `ui` | Compose screens. `RoomScreen`: top bar, video (always visible), then now playing and the queue. `Panels`: search, invite, guests, settings and singer sheets, which open under the video. `About`: version, debug info, feedback, licenses and the share code; a dialog on the start screen, a sheet in a room. `Icons` and `Theme` match the Guest page. | room, service |
 
 ## Network modes
 Router Wi-Fi first, the Host's hotspot as the fallback (`spec/wifi-mode-mvp.md`). `net/NetUtil` reads the Wi-Fi client address from `ConnectivityManager` and any hotspot address from the network interfaces, leaving out those Android reports as mobile data or VPN; `NetworkMonitor` (started by `HostService`) keeps `RoomRuntime.endpoints` current from a network callback plus a 3 s poll, and the QR code follows it. Media URLs sent to a Guest use the address that Guest used to open the page, so both modes work at once. There is no relay: on a network with client isolation, Guests can't reach the Host and the screen says to use the hotspot.
@@ -48,10 +48,15 @@ Router Wi-Fi first, the Host's hotspot as the fallback (`spec/wifi-mode-mvp.md`)
 ## YouTube settings
 `config/youtube.json` holds the client profiles, the search client version, the known karaoke channels and the latest app version. Gradle adds it to the APK as the built-in copy, and installed apps read the same file from `main` on GitHub. `ConfigStore`, owned by `KaraokeApp`, uses the copy with the highest `revision`: built-in, saved or downloaded. A file with one bad value is refused whole (`YouTubeConfig.parse`), and it can't carry addresses, on-screen text or code.
 
-- **Checks:** when the app's process starts; when a room starts or the app comes to the front with no room open, if GitHub hasn't answered in the last hour; and when YouTube refuses a song or search (at most every 10 minutes). Only that last one is waited for, up to 6 s; a check still stuck after that goes on in the background. A search answer with no videos counts as refused, unless YouTube found nothing or only channels, playlists or Shorts.
+- **Checks:** when the app's process starts; when a room starts, when the app comes to the front with no room open, or when About opens, if GitHub hasn't answered in the last hour; and when YouTube refuses a song or search (at most every 10 minutes). Only that last one is waited for, up to 6 s; a check still stuck after that goes on in the background. A search answer with no videos counts as refused, unless YouTube found nothing or only channels, playlists or Shorts.
 - **Retry:** `ConfigStore.retrying` runs a song or search with one fixed copy of the settings. If YouTube refuses and a newer file arrives, or arrived meanwhile, it runs once more.
 - **Failure reasons:** `SongFailure` lists them in order, and the first one any client gave decides: `AGE_RESTRICTED`, `RESOLVE_ERROR` (YouTube refused), `NETWORK` (no answer), `UNAVAILABLE`. After three different songs in a row with `RESOLVE_ERROR`, the Host sees one message per room.
 - **Update notice:** the start screen compares the installed version with `app.latest` and `app.minimum`. **Later** hides "New version available" for 7 days or until a newer version, but never "Update needed". The link is fixed in the app.
+- **About:** `ConfigStore.status` says where the settings came from, whether a check is running, and when GitHub last gave a file that passed validation (an invalid one doesn't count). `VersionLine` shows "(latest)" only if that was within the last hour. **Update** shows at once if the settings in use name a newer version, and otherwise when nothing is confirmed after at most 6 s. A room shows no **Update** button, because installing closes it.
+- **Debug report:** `KaraokeApp` keeps the last failed song download in memory, so it outlasts the room. The report never holds guest names, search text, song titles or IP addresses. The app doesn't send it: the mail app or GitHub's page does.
+
+## Download page
+`site/index.html` is one static file on GitHub Pages, and the address behind the app's share QR code. Its button downloads `kantropa.apk` from the latest release. `pages.yml` publishes it by hand.
 
 ## Downloaded songs
 Songs live only as long as the room. Each room downloads into its own folder in the app's private cache (`cache/songs/{random}`), which other apps and file managers can't open. `Room.close()` deletes it, and `KaraokeApp` deletes anything a crash or force stop left behind the next time the app's process starts. There is no export or share. Guests get the video part only (no sound), only for the song that's on, and only with the room token; the page also hides the browser's "Download video" menu. That stops ordinary saving, not a determined Guest: a browser has to receive a video to show it. A rooted Host phone, or a debug build over USB, can also read the folder while a room is open.

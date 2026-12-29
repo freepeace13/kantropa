@@ -18,11 +18,14 @@ The specs are in the claude.ai project "Local-sync Online Karaoke App", not in t
 - Full screen on the Host, on the emulator only: entering and leaving mid-song without sound dropouts, the cue and countdown, and an emulated camera cutout.
 - YouTube settings from GitHub (v0.2.0), on the emulator with a local server in GitHub's place: a build with only broken clients played a song after one check, an invalid file changed nothing, offline gave `NETWORK`, and the three-failures message showed.
 - Update notice (v0.2.0), on the emulator with a local server in GitHub's place: both cards, **Update now**, **Later** across a restart, its return after 7 days (with an edited saved time) and for a newer version, a clock moved back, a check on coming to the front (with a shortened hour) but not with a room open, offline, landscape and 200% text.
+- About, Share the app and feedback, on the emulator (API 36): both dialogs, both sheets with a song playing, `(latest)` after a real check, **Update** offline, an outdated build in and out of a room, a forced song failure that stayed after the room ended, no mail app, landscape and 200% text.
 
 **Not checked**
-- The YouTube settings check against the real GitHub address (404 until `config/youtube.json` is on `main`), and whether Smart mobile data can reach it.
+- Whether Smart mobile data can reach the YouTube settings on GitHub, and a new revision arriving from the real address. (Reading the same revision from there works, on the emulator.)
 - Full screen on the Host on a real phone.
 - The update notice with TalkBack, and installing a release APK over the previous version on a real phone.
+- About and Share with TalkBack, the filled-in mail and GitHub issue (the emulator has no accounts), opening mail or the browser during a song on a real phone, and scanning the share code on a second phone.
+- The download page and `kantropa.apk` as published: both need a release first.
 - A Guest playing a song over a real hotspot's Wi-Fi. The emulator's hotspot was only tested with the Guest connected through `adb forward`; a second emulator could join and ping the Host, but crashed before it loaded the page.
 - The NetUtil rule for VPNs, landscape on a real phone, and changing the singer in the app.
 
@@ -40,6 +43,7 @@ The specs are in the claude.ai project "Local-sync Online Karaoke App", not in t
 - Logs: `adb logcat -s Room RoomServer SongFetcher InnerTube ConfigStore NetUtil`
 - Hotspot without a phone: turn it on in the emulator's Settings (`adb shell am start -a android.settings.TETHER_SETTINGS`), then reach the room with `adb forward tcp:18080 tcp:8080` and `adb forward tcp:8081 tcp:8081` (Guest page: `http://127.0.0.1:18080/`)
 - Guest page without a phone: `node tools/mock-host/server.mjs --video <mp4>` → `http://localhost:8080/`
+- Download page: `site/index.html`. Published by hand with the **Pages** workflow, only once a release has `kantropa.apk`.
 
 ## Brand
 - The name is **Kantropa**, with a capital K; the logo is lowercase. Logo files are in `docs/brand/`; the app and the Guest page use copies of the same shapes.

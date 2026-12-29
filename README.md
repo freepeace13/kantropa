@@ -36,7 +36,7 @@ With **Kantropa** (*kanta*, song + *tropa*, your group of friends), nobody borro
 ## Install
 The host needs an Android 8+ phone. Guests need only a browser.
 
-1. On the host phone, download the `.apk` file from the [latest release](https://github.com/freepeace13/kantropa/releases/latest).
+1. On the host phone, open the [download page](https://freepeace13.github.io/kantropa/) and tap **Download for Android**. The files are also on the [latest release](https://github.com/freepeace13/kantropa/releases/latest).
 2. Open it, and allow your browser to install apps when Android asks.
 
 **To update,** install the newer APK over the old one. From v0.2.0, the start screen says when there's a newer version; v0.1.0 doesn't, so update it by hand. The app doesn't update itself. Each release comes with a `.sha256` file if you want to check the download.
@@ -54,7 +54,7 @@ The host needs an Android 8+ phone. Guests need only a browser.
 | :--- | :--- |
 | A guest can't open the page | Check that they're on the same Wi-Fi as the host. Some networks (cafés, hotels) block phones from reaching each other: use the host's hotspot instead. |
 | The lyrics are ahead of or behind the sound | Bluetooth speakers add a delay. Adjust **Bluetooth offset** in the host's **Room settings**. |
-| Songs won't load | Check the host's internet connection, then check for a [newer release](https://github.com/freepeace13/kantropa/releases/latest). YouTube changes can break the app. Some are fixed without a new version: the app looks for new settings by itself. Still broken? [Open an issue](https://github.com/freepeace13/kantropa/issues). |
+| Songs won't load | Check the host's internet connection, then check for a [newer release](https://github.com/freepeace13/kantropa/releases/latest). YouTube changes can break the app. Some are fixed without a new version: the app looks for new settings by itself. Still broken? Use **About > Send feedback** in the app, which fills in the debug info, or [open an issue](https://github.com/freepeace13/kantropa/issues). |
 
 ## How it works
 ```mermaid
@@ -70,7 +70,7 @@ The host downloads each song once and serves everything to guests over the local
 It's built with Kotlin, Jetpack Compose, Media3 ExoPlayer and an embedded Ktor server. The guest page is plain HTML, CSS and JavaScript, bundled in the app. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) covers the design, the sync method and the message flow.
 
 ### What the app downloads from GitHub
-Now and then, the host app checks [`config/youtube.json`](config/youtube.json) in this repository for newer YouTube settings: when you open it or come back to it, when a room starts and when songs won't load. GitHub sees the phone's IP address, as with any download. The app sends no names, room or song information.
+Now and then, the host app checks [`config/youtube.json`](config/youtube.json) in this repository for newer YouTube settings: when you open it or come back to it, when a room starts, when you open **About** and when songs won't load. GitHub sees the phone's IP address, as with any download. The app sends no names, room or song information.
 
 ## Development
 ### Build and run
@@ -104,6 +104,7 @@ app/src/main/java/dev/kinbasco/karaoke/
   service/    foreground service that keeps the room alive
   ui/         Compose screens
 app/src/main/resources/guest/   the guest page
+site/                           the download page, published to GitHub Pages by hand
 tools/mock-host/                mock host for guest-page work
 docs/                           architecture, releasing, brand files and screenshots
 ```

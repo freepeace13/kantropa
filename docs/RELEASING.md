@@ -26,6 +26,10 @@ Every release must be signed with the same key. **If you lose it, nobody can upd
    2. Click **Run workflow**, keep the branch on `main`, and confirm.
    3. When it finishes, download the signed APK from **Artifacts** on the run's page. This doesn't make a GitHub release.
 
+## Once: the download page
+1. In the repository's **Settings > Pages**, set **Source** to **GitHub Actions**.
+2. Publish the page as described in "Every release", step 5.
+
 ## Every release
 1. In a pull request, set the new `kantropa.version`. Merge it when CI passes.
 2. Tag it:
@@ -34,8 +38,9 @@ Every release must be signed with the same key. **If you lose it, nobody can upd
    git tag v0.1.0 && git push origin v0.1.0
    ```
 3. When the **Release** workflow finishes, open the draft under **Releases**. Install its APK on a phone, over the previous version, and play one song with a guest.
-4. Edit the notes and click **Publish release**.
-5. Tell installed copies: in a pull request, set `app.latest` in `config/youtube.json` to the new version and raise `revision` by one. Not before step 4, or people are sent to a page without the new APK. Raise `app.minimum` only when older versions really can't play songs.
+4. Edit the notes and click **Publish release**. Check that it has `kantropa.apk`: the download page's button needs it.
+5. If `site/` changed, or for the first release with `kantropa.apk` (v0.3.0): run **Actions > Pages > Run workflow**, then test the button on <https://freepeace13.github.io/kantropa/>.
+6. Tell installed copies: in a pull request, set `app.latest` in `config/youtube.json` to the new version and raise `revision` by one. Not before step 4, or people are sent to a page without the new APK. Raise `app.minimum` only when older versions really can't play songs.
 
 ## When YouTube breaks something
 Installed copies (v0.2.0 and later) read `config/youtube.json` from `main`, so **merging a change to it publishes it**. GitHub may serve the old file for a few more minutes. It can change client profiles, the search version and the known karaoke channels. PO tokens, signature decoding or a new response format need a release.
