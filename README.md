@@ -7,29 +7,70 @@
 
 <p align="center"><b>Isang speaker, buong tropa.</b><br>One speaker, the whole crew. Karaoke where everyone adds songs from their own phone.</p>
 
+<p align="center">
+  <a href="https://github.com/freepeace13/kantropa/releases/latest"><img src="https://img.shields.io/github/v/release/freepeace13/kantropa?label=download&color=c3ec52&labelColor=121318" alt="Download the latest release"></a>
+  <a href="https://github.com/freepeace13/kantropa/actions/workflows/ci.yml"><img src="https://github.com/freepeace13/kantropa/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/freepeace13/kantropa?color=b4b4c2&labelColor=121318" alt="MIT license"></a>
+</p>
+
 At most Filipino parties, karaoke is one phone on YouTube and a Bluetooth speaker. To add a song, you have to borrow that phone.
 
-With **Kantropa** (*kanta*, song + *tropa*, your group of friends), nobody borrows anything:
+With **Kantropa** (*kanta*, song + *tropa*, your group of friends), nobody borrows anything. One Android phone hosts the room, and everyone else joins from their browser.
 
-- **One phone hosts.** It runs this Android app and plays the sound through your speaker.
-- **Everyone else scans a QR code.** The room opens in their browser, on Android or iPhone, with nothing to install.
-- **Anyone can search and queue** while a song is playing. Searching is private; the video stays on.
-- **Every screen shows the lyrics in sync** with the speaker.
-- **The app passes the mic.** It shows who's next, then counts down to their turn.
+<p align="center">
+  <img src="docs/screenshots/join.png" width="30%" alt="A guest enters their name to join the room">
+  <img src="docs/screenshots/your-turn.png" width="30%" alt="A countdown tells Maria it's her turn to sing">
+  <img src="docs/screenshots/playing.png" width="30%" alt="The lyrics play while a guest searches for the next song">
+</p>
+<p align="center"><sub>What guests see: joining, their turn, and searching while a song plays. Shown with a made-up demo song.</sub></p>
 
-There is no server and no account. The host phone serves the page, the queue and the video over your Wi-Fi, or over its own hotspot where there's no Wi-Fi.
+- **Scan to join.** Guests scan a QR code, on Android or iPhone. They install nothing.
+- **Queue without interrupting.** Anyone can search and add songs while one is playing. Searching is private; the video stays on.
+- **Lyrics in sync.** Every screen follows the speaker.
+- **Pass the mic.** The app shows who's next, then counts down to their turn.
+- **Full screen** on the host and on guests' phones.
+- **No server, no account, no ads.** The room runs on the host phone.
 
-> **Status: early proof of concept.** The basic flow works (milestone M1). Expect rough edges.
+> **Status: early proof of concept.** The basic flow works. Expect rough edges.
 
 ## Install
-You need an Android 8+ phone for the host. Guests install nothing.
+The host needs an Android 8+ phone. Guests need only a browser.
 
-1. On that phone, download `kantropa-v….apk` from the [latest release](https://github.com/freepeace13/kantropa/releases/latest). If the page shows no release, there isn't one yet: build the app yourself (below).
-2. Open the file and allow your browser to install apps when Android asks.
+1. On the host phone, download the `.apk` file from the [latest release](https://github.com/freepeace13/kantropa/releases/latest).
+2. Open it, and allow your browser to install apps when Android asks.
 
 **To update,** install the newer APK over the old one. The app doesn't update itself. Each release comes with a `.sha256` file if you want to check the download.
 
-## Build and run
+## Start singing
+1. Connect the host phone to **Wi-Fi** and to your **Bluetooth speaker**.
+2. Open Kantropa and tap **Start a room**.
+3. Guests on the **same Wi-Fi** scan the QR code and enter a name.
+4. Search for a song and tap **+**. After an 8-second countdown, it plays on the speaker, and the video plays muted on every guest's phone.
+
+**No Wi-Fi?** Turn on the host phone's hotspot and have guests join that. Songs then use the host's mobile data: about 5 MB for a 4-minute song in our tests, however many guests are watching.
+
+### If something's wrong
+| Problem | Try this |
+| :--- | :--- |
+| A guest can't open the page | Check that they're on the same Wi-Fi as the host. Some networks (cafés, hotels) block phones from reaching each other: use the host's hotspot instead. |
+| The lyrics are ahead of or behind the sound | Bluetooth speakers add a delay. Adjust **Bluetooth offset** in the host's **Room settings**. |
+| Songs won't load | Check the host's internet connection, then check for a [newer release](https://github.com/freepeace13/kantropa/releases/latest). YouTube changes can break the app. Still broken? [Open an issue](https://github.com/freepeace13/kantropa/issues). |
+
+## How it works
+```mermaid
+flowchart LR
+  YT[YouTube] -->|each song, once| H[Host phone<br>Android app]
+  H -->|sound| S[Bluetooth speaker]
+  H <-->|page, queue, muted video<br>over Wi-Fi or hotspot| G1[Guest's browser]
+  H <--> G2[Guest's browser]
+```
+
+The host downloads each song once and serves everything to guests over the local network. Guests measure the difference between their clock and the host's, then nudge their video's speed to stay with the speaker. In tests over home Wi-Fi, a guest was usually within 20 ms of the host.
+
+It's built with Kotlin, Jetpack Compose, Media3 ExoPlayer and an embedded Ktor server. The guest page is plain HTML, CSS and JavaScript, bundled in the app. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) covers the design, the sync method and the message flow.
+
+## Development
+### Build and run
 You need an Android 8+ phone and a recent Android Studio.
 
 - **Android Studio:** open this folder, let Gradle sync, then press **Run**.
@@ -38,15 +79,7 @@ You need an Android 8+ phone and a recent Android Studio.
 
 Development builds have their own app ID, so they install next to a downloaded release. To publish a version, see [docs/RELEASING.md](docs/RELEASING.md).
 
-## Try it
-1. Put the host phone and a second phone on the **same Wi-Fi**.
-2. On the host phone, connect the Bluetooth speaker, open Kantropa and tap **Start a room**.
-3. On the second phone, scan the QR code and enter a name.
-4. Search for a song and tap **+**. After an 8-second countdown, the song plays on the speaker and the video plays muted on the second phone.
-
-**Guest can't open the page?** Some Wi-Fi networks (cafés, hotels) block phones from reaching each other. Turn on the host phone's hotspot and have guests join that instead.
-
-## Work on the guest page without a phone
+### Work on the guest page without a phone
 ```sh
 node tools/mock-host/server.mjs --video path/to/any.mp4 --song-seconds 20
 # open http://localhost:8080/ in two browser windows
@@ -55,9 +88,7 @@ node tools/mock-host/server.mjs --video path/to/any.mp4 --song-seconds 20
 ```
 The mock host speaks the same protocol as the app, returns canned search results, and plays the same file for every song.
 
-## How it's built
-Kotlin, Jetpack Compose, Media3 ExoPlayer and an embedded Ktor server. The guest page is plain HTML, CSS and JavaScript, bundled in the app.
-
+### Code layout
 ```
 app/src/main/java/dev/kinbasco/karaoke/
   domain/     queue rules, validation, search ranking (pure Kotlin, tested)
@@ -70,10 +101,10 @@ app/src/main/java/dev/kinbasco/karaoke/
   ui/         Compose screens
 app/src/main/resources/guest/   the guest page
 tools/mock-host/                mock host for guest-page work
-docs/                           architecture and brand files
+docs/                           architecture, releasing, brand files and screenshots
 ```
 
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) covers the design, the sync method and the message flow. Section numbers (§) in code comments refer to design specs kept outside this repository.
+Section numbers (§) in code comments refer to design specs kept outside this repository.
 
 ## About YouTube
 Kantropa is a personal, non-commercial experiment. It is **not affiliated with, endorsed by or sponsored by YouTube or Google**.
