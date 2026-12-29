@@ -39,7 +39,7 @@ Every release must be signed with the same key. **If you lose it, nobody can upd
    ```
 3. When the **Release** workflow finishes, open the draft under **Releases**. Install its APK on a phone, over the previous version, and play one song with a guest.
 4. Edit the notes and click **Publish release**. Check that it has `kantropa.apk`: the download page's button needs it.
-5. If `site/` changed, or for the first release with `kantropa.apk` (v0.3.0): run **Actions > Pages > Run workflow**, then test the button on <https://freepeace13.github.io/kantropa/>. The first time, also link the README's install step 1 to that page.
+5. If `site/` changed, or for the first release with `kantropa.apk` (v0.2.0): run **Actions > Pages > Run workflow**, then test the button on <https://freepeace13.github.io/kantropa/>. The first time, also link the README's install step 1 to that page.
 6. Tell installed copies: in a pull request, set `app.latest` in `config/youtube.json` to the new version and raise `revision` by one. Not before step 4, or people are sent to a page without the new APK. Raise `app.minimum` only when older versions really can't play songs.
 
 ## When YouTube breaks something
