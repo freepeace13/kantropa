@@ -1,4 +1,4 @@
-# Checks every pull request and every push to main: guest page syntax, unit tests, and both Android builds.
+# Checks every pull request and every push to main: guest page syntax, YouTube settings, unit tests, and both Android builds.
 # Read-only access and no secrets, so it's safe on pull requests from forks.
 name: CI
 
@@ -33,6 +33,12 @@ jobs:
             echo "$f"; node --input-type=module --check < "$f"
           done
           for f in tools/mock-host/*.mjs; do echo "$f"; node --check "$f"; done
+      # The unit tests validate the values. Nothing here calls YouTube: it may treat CI servers as bots.
+      - name: YouTube settings revision
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch --no-tags --depth=1 origin "$GITHUB_BASE_REF"
+          tools/check-config-revision.sh FETCH_HEAD
       - name: Unit tests
         run: ./gradlew --no-daemon testDebugUnitTest
       # The release build is unsigned here. It's built to catch what only a release build checks.

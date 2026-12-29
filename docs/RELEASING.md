@@ -35,6 +35,21 @@ Every release must be signed with the same key. **If you lose it, nobody can upd
    ```
 3. When the **Release** workflow finishes, open the draft under **Releases**. Install its APK on a phone, over the previous version, and play one song with a guest.
 4. Edit the notes and click **Publish release**.
+5. Tell installed copies: in a pull request, set `app.latest` in `config/youtube.json` to the new version and raise `revision` by one. Not before step 4, or people are sent to a page without the new APK. Raise `app.minimum` only when older versions really can't play songs.
+
+## When YouTube breaks something
+Installed copies (v0.2.0 and later) read `config/youtube.json` from `main`, so **merging a change to it publishes it**. GitHub may serve the old file for a few more minutes. It can change client profiles, the search version and the known karaoke channels. PO tokens, signature decoding or a new response format need a release.
+
+1. Run the probe in `karaoke-poc` from a home or mobile connection to find values that work.
+2. Edit `config/youtube.json` and raise `revision` by one. Make the same change in `karaoke-poc/probe/innertube.mjs`.
+3. Open a pull request. CI checks the values and refuses a change without a higher `revision`.
+4. Play one song with a development build of that branch, then merge.
+
+**To undo a change,** publish the old values with a higher `revision`. Apps ignore a lower one.
+
+Optional fields can be added to the file at any time. A breaking change goes in a new file, `config/youtube-2.json`, and the old one stays for older apps.
+
+Anyone who can change `main` can change these settings on every phone, so keep two-factor authentication on and require pull requests on `main`.
 
 ## If a release is bad
 Don't replace a published APK or move its tag. Fix the problem and release the next Z version. If the bad one is harmful, delete its release so nobody else downloads it.
