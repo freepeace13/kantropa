@@ -1,33 +1,34 @@
 package dev.kinbasco.karaoke.ui
 
 import android.content.Context
-import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.view.accessibility.AccessibilityManager
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -41,6 +42,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -51,6 +54,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -59,9 +63,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -77,10 +78,10 @@ import dev.kinbasco.karaoke.room.HandoverUi
 import dev.kinbasco.karaoke.room.Room
 import dev.kinbasco.karaoke.room.RoomUiState
 import dev.kinbasco.karaoke.service.RoomRuntime
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** "Next: …" shows for the last 20 s of a song (same on the Guest page, CUE_MS). */
 private const val CUE_MS = 20_000L
@@ -88,15 +89,18 @@ private const val CUE_MS = 20_000L
 /** How long the full screen button stays up over a playing song. */
 private const val BUTTON_MS = 3_000L
 
-private const val RELEASES = "https://github.com/freepeace13/kantropa/releases/latest"
+private const val SHARE_APP = "Share the app"
+private const val SHARE_TITLE = "Get the Kantropa app"
+private const val ABOUT_TITLE = "About Kantropa"
 
 /** What's open over the area under the video. Only one at a time. */
-enum class PanelKind { NONE, SEARCH, INVITE, GUESTS, SETTINGS, SINGER }
+enum class PanelKind { NONE, SEARCH, INVITE, GUESTS, SETTINGS, SINGER, SHARE, ABOUT }
 
 @Composable
 fun StartScreen(config: YouTubeConfig, onStart: () -> Unit) {
     val context = LocalContext.current
     val installed = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
+    var dialog by rememberSaveable { mutableStateOf(PanelKind.NONE) }
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp)) {
         // Only this part scrolls, so the update notice can't push "Start a room" off a small or landscape screen.
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Bottom) {
@@ -112,11 +116,21 @@ fun StartScreen(config: YouTubeConfig, onStart: () -> Unit) {
         }
         Spacer(Modifier.height(24.dp))
         Button(onClick = onStart, modifier = Modifier.fillMaxWidth().height(56.dp)) { Text("Start a room", style = MaterialTheme.typography.titleMedium) }
-        Spacer(Modifier.height(12.dp))
-        Text(
-            "Version $installed · YouTube settings ${config.revision}",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Spacer(Modifier.height(4.dp))
+        TextButton(onClick = { dialog = PanelKind.SHARE }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(SHARE_APP) }
+        Spacer(Modifier.height(24.dp))
+        // Opens About, without saying so on screen.
+        Box(
+            Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp).clip(CircleShape)
+                .clickable(onClickLabel = "Open About", role = Role.Button) { dialog = PanelKind.ABOUT }.padding(horizontal = 16.dp),
+            contentAlignment = Alignment.Center,
+        ) { Text("Version $installed", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
+    val close = { dialog = PanelKind.NONE }
+    when (dialog) {
+        PanelKind.ABOUT -> InfoDialog(ABOUT_TITLE, close) { AboutContent(inRoom = false) }
+        PanelKind.SHARE -> InfoDialog(SHARE_TITLE, close) { ShareContent(inRoom = false) }
+        else -> Unit
     }
 }
 
@@ -158,10 +172,7 @@ private fun UpdateCard(installed: String, app: YouTubeConfig.AppVersions) {
                     laterVersion = notice.version
                     prefs.edit().putString("laterVersion", notice.version).putLong("laterAt", now).apply()
                 }) { Text("Later") }
-                FilledTonalButton(onClick = {
-                    // Throws if the phone has no browser.
-                    runCatching { uri.openUri(RELEASES) }.onFailure { Toast.makeText(context, "Couldn't open $RELEASES", Toast.LENGTH_LONG).show() }
-                }) { Text("Update now") }
+                FilledTonalButton(onClick = { openLink(context, uri, RELEASES) }) { Text("Update now") }
             }
         }
     }
@@ -176,7 +187,11 @@ fun RoomScreen(room: Room, onEnd: () -> Unit) {
     var panel by rememberSaveable { mutableStateOf(if (s.members.isEmpty() && s.queue.isEmpty()) PanelKind.INVITE else PanelKind.NONE) }
     var singerFor by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmEnd by rememberSaveable { mutableStateOf(false) }
-    var full by rememberSaveable { mutableStateOf(false) }
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val follows = followsRotation()
+    var hold by rememberSaveable { mutableStateOf(Hold.NONE) }
+    val full = isFullScreen(hold, landscape, follows)
+    fun setFull(on: Boolean) { hold = if (on) Hold.LANDSCAPE else if (follows) Hold.PORTRAIT else Hold.NONE }
     val snackbar = remember { SnackbarHostState() }
     // Held here so the queue keeps its place while full screen takes it out of the composition.
     val queueScroll = rememberLazyListState()
@@ -192,41 +207,56 @@ fun RoomScreen(room: Room, onEnd: () -> Unit) {
         s.message?.let { snackbar.showSnackbar(it); room.clearMessage() }
     }
 
+    // Gone once it has no button left: committed, with no other song to sing first.
+    val card = s.handover?.takeIf { !it.committed || s.upcoming().isNotEmpty() }
+    val close = { panel = PanelKind.NONE }
+    var sheetGone by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(panel) { sheetGone = 0f }
+    val dragged = { gone: Float -> sheetGone = gone }
     val topBar: @Composable () -> Unit = {
         TopBar(s, endpoints, onOpen = { panel = it }, onEnd = { confirmEnd = true })
     }
     val lower: @Composable (Modifier) -> Unit = { modifier ->
         Box(modifier) {
-            RoomContent(
-                room, s, queueScroll,
-                onSettings = { panel = PanelKind.SETTINGS },
-                onAdd = { panel = PanelKind.SEARCH },
-                onSinger = { singerFor = it; panel = PanelKind.SINGER },
-                onRemove = { item -> if (room.hostRemove(item.id)) notify("Removed ${item.title}", "Undo") { room.hostRestore(item.id) } },
-            )
-            val close = { panel = PanelKind.NONE }
-            // Gone once it has no button left: committed, with no other song to sing first.
-            val card = s.handover?.takeIf { !it.committed || s.upcoming().isNotEmpty() }
+            // Only what's under the video: the lyrics stay sharp.
+            Box(if (panel != PanelKind.NONE) Modifier.blur(10.dp) else Modifier) {
+                RoomContent(
+                    room, s, queueScroll,
+                    onSettings = { panel = PanelKind.SETTINGS },
+                    onAdd = { panel = PanelKind.SEARCH },
+                    onSinger = { singerFor = it; panel = PanelKind.SINGER },
+                    onRemove = { item -> if (room.hostRemove(item.id)) notify("Removed ${item.title}", "Undo") { room.hostRestore(item.id) } },
+                )
+            }
+            if (panel != PanelKind.NONE) SheetScrim({ sheetGone }, close)
+            else if (card != null) HandoverCard(room, s, card, Modifier.align(Alignment.BottomCenter))
+        }
+    }
+    // Its own layer, because it can reach over the video. Messages are here too, to stay above it.
+    val sheet: @Composable () -> Unit = {
+        Box(Modifier.fillMaxSize()) {
             when (panel) {
-                PanelKind.NONE -> if (card != null) HandoverCard(room, s, card, Modifier.align(Alignment.BottomCenter))
-                PanelKind.SEARCH -> Panel("Add a song", close, fill = true) {
+                PanelKind.NONE -> Unit
+                PanelKind.SEARCH -> Panel("Add a song", close, fill = true, onDragged = dragged) {
                     SearchContent(s, onSearch = room::hostSearch) { r ->
                         room.hostAdd(r)?.let { id ->
                             notify("Added ${r.title}", "Set singer") {
-                                full = false // the message can still be up in full screen, where sheets don't show
+                                setFull(false) // the message can still be up in full screen, where sheets don't show
                                 singerFor = id
                                 panel = PanelKind.SINGER
                             }
                         }
                     }
                 }
-                PanelKind.INVITE -> Panel("Invite guests", close) { InviteContent(endpoints) }
-                PanelKind.GUESTS -> Panel("In the room", close) { GuestsContent(s) }
-                PanelKind.SETTINGS -> Panel("Room settings", close) { SettingsContent(room, s) }
+                PanelKind.INVITE -> Panel("Invite guests", close, onDragged = dragged) { InviteContent(endpoints) }
+                PanelKind.GUESTS -> Panel("In the room", close, onDragged = dragged) { GuestsContent(s) }
+                PanelKind.SETTINGS -> Panel("Room settings", close, onDragged = dragged) { SettingsContent(room, s) }
+                PanelKind.SHARE -> Panel(SHARE_TITLE, close, onDragged = dragged) { ShareContent(inRoom = true) }
+                PanelKind.ABOUT -> Panel(ABOUT_TITLE, close, onDragged = dragged) { AboutContent(inRoom = true) }
                 PanelKind.SINGER -> {
                     val item = s.queue.firstOrNull { it.id == singerFor }
                     if (item == null) LaunchedEffect(singerFor) { close() }
-                    else Panel("Who's singing?", close) { SingerContent(item, s) { room.hostSetSinger(item.id, it); close() } }
+                    else Panel("Who's singing?", close, onDragged = dragged) { SingerContent(item, s) { room.hostSetSinger(item.id, it); close() } }
                 }
             }
             val lift = if (panel == PanelKind.NONE && card == null) 84.dp else 8.dp // clear of "Add a song"
@@ -234,20 +264,28 @@ fun RoomScreen(room: Room, onEnd: () -> Unit) {
         }
     }
 
+    // Only on a phone does the screen follow it. On a tablet the hold lasts until the button or Back.
+    HoldOrientation(hold) { if (follows) hold = Hold.NONE }
     if (full) {
-        FullScreenWindow()
-        BackHandler { full = false }
+        HideSystemBars()
+        BackHandler { setFull(false) }
     }
     RoomLayout(
         full = full,
-        landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE,
+        landscape = landscape,
         topBar = topBar,
         stage = {
-            Stage(room, s, full, onFull = { on -> if (on) panel = PanelKind.NONE; full = on }) {
+            Stage(
+                room, s, full, onFull = { on -> if (on) panel = PanelKind.NONE; setFull(on) },
+                // A sheet that was open when the phone was turned waits, and is back once it's upright.
+                onTap = if (panel != PanelKind.NONE && !full) ({ panel = PanelKind.NONE }) else null,
+            ) {
                 if (full) SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = 8.dp))
             }
         },
         lower = { lower(Modifier.fillMaxSize()) },
+        sheetOpen = panel != PanelKind.NONE,
+        sheet = sheet,
     )
 
     if (confirmEnd) {
@@ -266,49 +304,52 @@ fun RoomScreen(room: Room, onEnd: () -> Unit) {
     }
 }
 
+/** The video's height while the keyboard is up: [minLower] is kept for the sheet, as long as the video gets [minStage]. */
+internal fun stageHeight(ideal: Int, space: Int, minLower: Int, minStage: Int): Int =
+    minOf(ideal, maxOf(space - minLower, minStage)).coerceIn(0, space)
+
+/** How far a sheet can reach up over the video: the top half stays clear, for the lyrics. */
+internal fun sheetOverlap(stageHeight: Int, landscape: Boolean, keyboard: Boolean): Int = if (landscape || keyboard) 0 else stageHeight / 2
+
 /**
  * Top bar, video, and everything else: stacked in portrait, video beside the rest in landscape, only the video in
  * full screen. The video keeps its place in the composition in all three, so its surface survives the change and
  * the song plays on. Moving it between a Row and a Column would create a new surface.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RoomLayout(
     full: Boolean, landscape: Boolean, topBar: @Composable () -> Unit, stage: @Composable () -> Unit, lower: @Composable () -> Unit,
+    sheetOpen: Boolean, sheet: @Composable () -> Unit,
 ) {
+    // On a small phone the keyboard leaves almost nothing under the video. So the top bar goes and the video shrinks.
+    val keyboard = WindowInsets.isImeVisible && !full
     Layout(
-        contents = listOf({ if (!full) topBar() }, stage, { if (!full) lower() }),
+        contents = listOf({ if (!full && !keyboard) topBar() }, stage, { if (!full) lower() }, { if (!full) sheet() }),
         modifier = Modifier.fillMaxSize().then(if (full) Modifier.background(Color.Black) else Modifier.safeDrawingPadding()),
-    ) { (topBars, stages, lowers), constraints ->
+    ) { (topBars, stages, lowers, sheets), constraints ->
         val w = constraints.maxWidth
         val h = constraints.maxHeight
         val top = topBars.map { it.measure(Constraints(minWidth = w, maxWidth = w, maxHeight = h)) }
         val y = top.maxOfOrNull { it.height } ?: 0
         val rest = (h - y).coerceAtLeast(0)
         val stageW = if (landscape && !full) w / 2 else w
-        val stageH = if (full) h else (stageW * 9 / 16).coerceAtMost(rest)
+        val ideal = (stageW * 9 / 16).coerceAtMost(rest)
+        val stageH = when {
+            full -> h
+            keyboard && !landscape -> stageHeight(ideal, rest, minLower = 200.dp.roundToPx(), minStage = 80.dp.roundToPx())
+            else -> ideal
+        }
         val video = stages.map { it.measure(Constraints.fixed(stageW, stageH)) }
         val lowerSize = if (landscape) Constraints.fixed(w - stageW, rest) else Constraints.fixed(w, rest - stageH)
         val under = lowers.map { it.measure(lowerSize) }
+        val overlap = if (sheetOpen) sheetOverlap(stageH, landscape, keyboard) else 0 // or messages would cover the video
+        val over = sheets.map { it.measure(Constraints.fixed(lowerSize.maxWidth, lowerSize.maxHeight + overlap)) }
         layout(w, h) {
             top.forEach { it.placeRelative(0, 0) }
             video.forEach { it.placeRelative(0, y) }
             under.forEach { if (landscape) it.placeRelative(stageW, y) else it.placeRelative(0, y + stageH) }
-        }
-    }
-}
-
-/** While shown: landscape, with the status and navigation bars hidden (a swipe from the edge shows them briefly). */
-@Composable
-private fun FullScreenWindow() {
-    val activity = LocalActivity.current ?: return
-    DisposableEffect(activity) {
-        val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-        bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        bars.hide(WindowInsetsCompat.Type.systemBars())
-        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        onDispose {
-            bars.show(WindowInsetsCompat.Type.systemBars())
-            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            over.forEach { if (landscape) it.placeRelative(stageW, y) else it.placeRelative(0, y + stageH - overlap) }
         }
     }
 }
@@ -335,6 +376,8 @@ private fun TopBar(s: RoomUiState, endpoints: List<NetUtil.Endpoint>, onOpen: (P
             TipIconButton(AppIcons.More, "More options", { menu = true })
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text("Room settings") }, onClick = { menu = false; onOpen(PanelKind.SETTINGS) })
+                DropdownMenuItem(text = { Text(SHARE_APP) }, onClick = { menu = false; onOpen(PanelKind.SHARE) })
+                DropdownMenuItem(text = { Text("About") }, onClick = { menu = false; onOpen(PanelKind.ABOUT) })
                 DropdownMenuItem(text = { Text("End room", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; onEnd() })
             }
         }
@@ -372,7 +415,11 @@ private fun touchExploration(): Boolean {
 }
 
 @Composable
-private fun Stage(room: Room, s: RoomUiState, full: Boolean, onFull: (Boolean) -> Unit, overlay: @Composable BoxScope.() -> Unit) {
+private fun Stage(
+    room: Room, s: RoomUiState, full: Boolean, onFull: (Boolean) -> Unit,
+    onTap: (() -> Unit)?, // closes the open sheet: the video is outside it
+    overlay: @Composable BoxScope.() -> Unit,
+) {
     val cur = s.current()
     val next = s.upcoming().firstOrNull()
     val left = s.durationMs - s.positionMs
@@ -439,7 +486,9 @@ private fun Stage(room: Room, s: RoomUiState, full: Boolean, onFull: (Boolean) -
         }
         // Only there while the button is hidden, so it's never a second, unnamed thing to focus beside it.
         // Drawn over the "Next" cue, so a tap there counts too.
-        if (playing && !justShown) {
+        if (onTap != null) {
+            Box(Modifier.fillMaxSize().semantics { contentDescription = "Video" }.clickable(interactionSource = null, indication = null, onClickLabel = "Close", onClick = onTap))
+        } else if (playing && !justShown) {
             Box(Modifier.fillMaxSize().semantics { contentDescription = "Video" }.clickable(interactionSource = null, indication = null, onClickLabel = "Show the full screen button") { justShown = true; taps++ })
         }
         // Enter on "Video" removes that target, so hand its focus to the button. Does nothing after a touch.

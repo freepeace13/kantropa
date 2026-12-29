@@ -58,6 +58,7 @@ jobs:
           apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
           cert=$("$apksigner" verify --print-certs "out/$APK")
           cd out && sha256sum "$APK" > "$APK.sha256"
+          cp "$APK" kantropa.apk # the same name in every release, for the download page's button
           { echo "### $APK"; echo '```'; cat "$APK.sha256"; echo "$cert"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:

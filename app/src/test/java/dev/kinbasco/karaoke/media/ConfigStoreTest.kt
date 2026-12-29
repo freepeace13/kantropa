@@ -1,6 +1,7 @@
 package dev.kinbasco.karaoke.media
 
 import dev.kinbasco.karaoke.domain.RESOLVE_ERROR
+import dev.kinbasco.karaoke.domain.SettingsSource
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -128,6 +129,44 @@ class ConfigStoreTest {
         for (e in listOf(IOException("offline"), FetchException("NETWORK", ""), FetchException("UNAVAILABLE", ""), FetchException("AGE_RESTRICTED", "")))
             assertEquals(e, runCatching { s.retrying { throw e } }.exceptionOrNull())
         assertEquals(0, downloads)
+    }
+
+    @Test fun saysWhereTheSettingsCameFrom() = runBlocking {
+        published = { file(6) }
+        val s = store()
+        assertEquals(SettingsSource.BUILT_IN, s.status.value.source)
+        s.check(); s.settled()
+        assertEquals(SettingsSource.DOWNLOADED, s.status.value.source)
+        assertEquals(SettingsSource.SAVED, store().status.value.source)
+    }
+
+    @Test fun onlyAValidAnswerConfirms() = runBlocking {
+        val s = store()
+        time = 10
+        for (p in listOf<() -> String>({ throw IOException("offline") }, { "<html>" })) {
+            published = p
+            s.check(); s.settled()
+            assertEquals(null, s.status.value.validAt)
+        }
+        published = { file(5) } // the same revision is an answer too
+        time = 20
+        s.check(); s.settled()
+        assertEquals(ConfigStatus(SettingsSource.BUILT_IN, 20, checking = false), s.status.value)
+        published = { "<html>" }
+        time = 30
+        s.check(); s.settled()
+        assertEquals(20L, s.status.value.validAt)
+    }
+
+    @Test(timeout = 5000) fun saysWhileACheckIsRunning() = runBlocking {
+        val release = CountDownLatch(1)
+        published = { release.await(); throw IOException("offline") }
+        val s = store()
+        assertFalse(s.status.value.checking)
+        s.check()
+        assertTrue(s.status.value.checking)
+        release.countDown(); s.settled()
+        assertFalse(s.status.value.checking)
     }
 
     // ------------------------------------------------------------ the download itself

@@ -1,0 +1,33 @@
+# Publishes the download page (site/) to https://freepeace13.github.io/kantropa/, which the app's share QR code opens.
+# Run by hand (Actions > Pages > Run workflow), not on every merge: the page's button downloads kantropa.apk from the
+# latest release, so a release with that file has to be out first. See docs/RELEASING.md.
+name: Pages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v5

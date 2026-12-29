@@ -2,6 +2,7 @@ package dev.kinbasco.karaoke.media
 
 import android.util.Log
 import dev.kinbasco.karaoke.domain.RESOLVE_ERROR
+import dev.kinbasco.karaoke.domain.SettingsSource
 import dev.kinbasco.karaoke.domain.YouTubeConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -9,6 +10,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
@@ -20,6 +22,9 @@ import java.net.URL
 
 /** YouTube answered, but not with something the app can use. Other [IOException]s mean no answer at all. */
 class RefusedException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+/** [validAt]: when GitHub last gave a file that passed validation since the app started, on the store's clock. */
+data class ConfigStatus(val source: SettingsSource, val validAt: Long?, val checking: Boolean)
 
 /**
  * The YouTube settings in use: the highest revision of the built-in, saved and published copies
@@ -33,8 +38,19 @@ class ConfigStore(
     private val waitMs: Long = 6000,
     private val download: () -> String = { httpGet(ADDRESS) },
 ) {
-    private val _config = MutableStateFlow(newest(YouTubeConfig.parse(builtIn), readSaved()))
+    private val _config: MutableStateFlow<YouTubeConfig>
+    private val _status: MutableStateFlow<ConfigStatus>
+
+    init {
+        val own = YouTubeConfig.parse(builtIn)
+        val saved = readSaved()?.takeIf { it.revision > own.revision }
+        _config = MutableStateFlow(saved ?: own)
+        val source = if (saved != null) SettingsSource.SAVED else SettingsSource.BUILT_IN
+        _status = MutableStateFlow(ConfigStatus(source, validAt = null, checking = false))
+    }
+
     val config: StateFlow<YouTubeConfig> = _config
+    val status: StateFlow<ConfigStatus> = _status
 
     /** Checks run here, not in the caller: a blocked connection can't be cancelled, only left behind. */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -75,7 +91,12 @@ class ConfigStore(
 
     /** The check that is already running, or a new one if it's [due], or null. */
     private fun startCheck(due: () -> Boolean): Job? = synchronized(lock) {
-        running?.takeIf { it.isActive } ?: if (due()) scope.launch { update() }.also { running = it } else null
+        running?.takeIf { it.isActive } ?: if (due()) launchCheck() else null
+    }
+
+    private fun launchCheck(): Job {
+        _status.update { it.copy(checking = true) }
+        return scope.launch { update() }.also { running = it }
     }
 
     private fun update() {
@@ -83,15 +104,20 @@ class ConfigStore(
             val text = download()
             answeredAt = now()
             val published = YouTubeConfig.parse(text)
-            if (published.revision > _config.value.revision) {
+            val newer = published.revision > _config.value.revision
+            if (newer) {
                 save(text)
                 _config.value = published
                 Log.i(TAG, "now using revision ${published.revision}")
             }
+            // After the settings, so nobody sees the old ones as confirmed.
+            _status.update { it.copy(source = if (newer) SettingsSource.DOWNLOADED else it.source, validAt = now()) }
         } catch (e: IOException) {
             Log.w(TAG, "check failed: ${e.message}")
         } catch (e: IllegalArgumentException) {
             Log.w(TAG, "published file refused: ${e.message}")
+        } finally {
+            _status.update { it.copy(checking = false) }
         }
     }
 
@@ -113,9 +139,6 @@ class ConfigStore(
     } catch (e: IllegalArgumentException) {
         null
     }
-
-    private fun newest(builtIn: YouTubeConfig, saved: YouTubeConfig?) =
-        if (saved != null && saved.revision > builtIn.revision) saved else builtIn
 
     private fun Throwable.isRefusal() = this is RefusedException || (this as? FetchException)?.reason == RESOLVE_ERROR
 
