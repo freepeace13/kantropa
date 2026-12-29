@@ -90,15 +90,22 @@ sealed interface UpdateNotice {
     data object Needed : UpdateNotice
 
     companion object {
-        /** [dismissed]: the version the host last answered "Not now" to. It can't hide [Needed]. */
-        fun of(installed: String, app: YouTubeConfig.AppVersions, dismissed: String?): UpdateNotice? {
+        private const val LATER_MS = 7 * 24 * 60 * 60_000L
+
+        /**
+         * [laterVersion] and [laterAt]: the version the host last answered "Later" to, and when. That hides it and
+         * older ones for 7 days, but never [Needed]. The times are wall-clock ms, so they outlast a restart of the
+         * phone; if the clock was moved back to before [laterAt], the notice shows.
+         */
+        fun of(installed: String, app: YouTubeConfig.AppVersions, laterVersion: String?, laterAt: Long?, now: Long): UpdateNotice? {
             val mine = AppVersion.ofBuild(installed) ?: return null
             val latest = AppVersion.parse(app.latest) ?: return null
             val minimum = AppVersion.parse(app.minimum) ?: return null
-            val hidden = dismissed?.let(AppVersion::parse)
+            val later = laterVersion?.let(AppVersion::parse)
+            val hidden = later != null && laterAt != null && latest <= later && now - laterAt in 0 until LATER_MS
             return when {
                 mine < minimum -> Needed
-                mine >= latest || (hidden != null && latest <= hidden) -> null
+                mine >= latest || hidden -> null
                 else -> Available(app.latest)
             }
         }
